@@ -1,0 +1,25 @@
+{
+  "name": "Claude Blast · Micro",
+  "short_name": "Claude Blast",
+  "description": "Block Blast 8×8 theo chủ đề Claude kết hợp ôn tập thuần lý thuyết Kinh tế vi mô (Ch. 1–14).",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF9F5",
+  "theme_color": "#FAF9F5",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

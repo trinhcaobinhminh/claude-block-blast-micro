@@ -1915,7 +1915,7 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   }
 
   .app-shell {
-    padding: 10px 10px 12px;
+    padding: max(10px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom));
     gap: 10px;
   }
 

@@ -1902,6 +1902,10 @@
     if (!Engine.hasAnyValidMove(state.board, state.tray)) {
       triggerGameOverFlow();
     }
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
   }
 
   root.MicroBlast.App = {
