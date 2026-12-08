@@ -1,8 +1,8 @@
-# Claude Blast · Micro
+# Micro Blast (v2.0)
 
-**Block Blast 8×8 kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong giao diện giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude.
+**Block Blast 8×8 kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong giao diện giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA chơi offline 100%), kéo-thả mượt tối ưu tầm với ngón tay, và hệ thống âm thanh Web Audio tổng hợp tương thích iOS Safari.
 
-> **English Summary:** **Claude Blast · Micro** is a zero-build, offline-ready 8×8 Block Blast puzzle game styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Whenever you run out of moves (Game Over), you unlock a **bilingual (Vietnamese + English) pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** of Mankiw's *Principles of Economics*. Answer correctly to trigger a **Revive Blast** that clears space on the board and keeps your score streak alive!
+> **English Summary:** **Micro Blast** is a zero-build, offline-ready iOS/Desktop Block Blast puzzle game styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Whenever you run out of moves (Game Over), you unlock a **bilingual (Vietnamese + English) pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** of Mankiw's *Principles of Economics*. Answer correctly to trigger a **Revive Blast** that clears space on the board and keeps your score streak alive!
 
 ---
 

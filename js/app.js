@@ -4,8 +4,9 @@
   root.MicroBlast = root.MicroBlast || {};
 
   var STORAGE_KEY = 'claude_micro_blast_state_v1';
-  var TOUCH_DRAG_OFFSET_Y = 64;
-  var SNAP_RADIUS = 0.48;
+  var TOUCH_GAIN_X = 1.24;
+  var TOUCH_GAIN_Y = 1.42;
+  var SNAP_RADIUS = 0.58;
   var DRAG_THRESHOLD_PX = 4;
 
   var TILE_HEX = {
@@ -21,11 +22,17 @@
   var LETTERS = ['A', 'B', 'C', 'D'];
 
   var noopSound = {
+    unlock: function () { return false; },
     isMuted: function () { return false; },
     setMuted: function () {},
     toggleMute: function () { return false; },
     playPickup: function () {},
+    playSnap: function () {},
+    playClearPreview: function () {},
     playPlace: function () {},
+    playCancel: function () {},
+    playTrayDeal: function () {},
+    playClick: function () {},
     playClear: function () {},
     playAllClear: function () {},
     playGameOver: function () {},
@@ -50,6 +57,8 @@
   var state = null;
   var selectedSlot = null;
   var dragState = null;
+  var returnTimer = null;
+  var dealTimer = null;
   var isAnimatingClear = false;
   var isGameOverFlow = false;
   var gameOverTimer = null;
@@ -729,10 +738,12 @@
     }
   }
 
-  // ---------- Unified Pointer Drag & Drop ----------
+  // ---------- Unified Pointer Drag & Drop (rAF Physics + Ergonomic Touch Gain) ----------
 
   function buildDragGhost(piece, geo) {
     var ghost = dom.dragGhost;
+    ghost.classList.remove('is-returning');
+    ghost.style.opacity = '1';
     ghost.innerHTML = '';
     var width = piece.cols * geo.cellSize + Math.max(0, piece.cols - 1) * geo.gap;
     var height = piece.rows * geo.cellSize + Math.max(0, piece.rows - 1) * geo.gap;
@@ -761,8 +772,8 @@
     var floatRow = (ghostTop - geo.originTop) / geo.pitch;
 
     // Quick out-of-bounds reject
-    if (floatRow < -1.2 || floatRow > Engine.BOARD_SIZE + 0.5 ||
-        floatCol < -1.2 || floatCol > Engine.BOARD_SIZE + 0.5) {
+    if (floatRow < -1.3 || floatRow > Engine.BOARD_SIZE + 0.6 ||
+        floatCol < -1.3 || floatCol > Engine.BOARD_SIZE + 0.6) {
       return null;
     }
 
@@ -790,38 +801,204 @@
     return best;
   }
 
-  function positionDragGhost(clientX, clientY) {
-    if (!dragState) return;
-    var left = clientX - dragState.ghostWidth / 2;
-    var top = clientY - dragState.ghostHeight / 2 - dragState.touchOffsetY;
-    dom.dragGhost.style.transform = 'translate3d(' + left.toFixed(1) + 'px, ' + top.toFixed(1) + 'px, 0)';
+  function computeDragTarget(ds, clientX, clientY) {
+    var geo = ds.geo;
+    var effCenterX;
+    var effCenterY;
 
-    var snap = findSnappedPlacement(dragState.piece, left, top, dragState.geo);
+    if (ds.pointerType === 'touch') {
+      var dx = clientX - ds.startX;
+      var dy = clientY - ds.startY;
+      effCenterX = ds.startX + dx * TOUCH_GAIN_X;
+      effCenterY = ds.startY - ds.touchOffsetY + dy * TOUCH_GAIN_Y;
+
+      var minX = geo.boardRect.left - geo.cellSize * 0.4;
+      var maxX = geo.boardRect.right + geo.cellSize * 0.4;
+      var minY = geo.boardRect.top - geo.cellSize * 0.4;
+      var maxY = (root.innerHeight || 844) - 24;
+      if (effCenterX < minX) effCenterX = minX;
+      else if (effCenterX > maxX) effCenterX = maxX;
+      if (effCenterY < minY) effCenterY = minY;
+      else if (effCenterY > maxY) effCenterY = maxY;
+    } else {
+      effCenterX = clientX;
+      effCenterY = clientY;
+    }
+
+    return {
+      left: effCenterX - ds.ghostWidth / 2,
+      top: effCenterY - ds.ghostHeight / 2
+    };
+  }
+
+  function updateDragSnapPreview(ds, rawLeft, rawTop) {
+    var snap = findSnappedPlacement(ds.piece, rawLeft, rawTop, ds.geo);
     if (snap) {
-      if (!dragState.lastTarget || dragState.lastTarget.row !== snap.row || dragState.lastTarget.col !== snap.col) {
-        dragState.lastTarget = snap;
-        applyPreview(dragState.piece, snap.row, snap.col);
+      if (!ds.lastTarget || ds.lastTarget.row !== snap.row || ds.lastTarget.col !== snap.col) {
+        ds.lastTarget = snap;
+        var prev = applyPreview(ds.piece, snap.row, snap.col);
+        Sound.playSnap();
+        if (prev && (prev.clearRows.length > 0 || prev.clearCols.length > 0)) {
+          var sig = prev.clearRows.join(',') + '|' + prev.clearCols.join(',');
+          if (sig !== ds.lastClearSig) {
+            ds.lastClearSig = sig;
+            Sound.playClearPreview();
+          }
+        } else {
+          ds.lastClearSig = '';
+        }
       }
-    } else if (dragState.lastTarget) {
-      dragState.lastTarget = null;
+    } else if (ds.lastTarget) {
+      ds.lastTarget = null;
+      ds.lastClearSig = '';
       clearPreview();
     }
   }
 
-  function cleanupDragUI() {
+  function applyGhostTransform(x, y, scale) {
+    dom.dragGhost.style.transform =
+      'translate3d(' + x.toFixed(2) + 'px, ' + y.toFixed(2) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+  }
+
+  function stepDragFrame(now) {
+    if (!dragState || !dragState.isDragging) return;
+    var ds = dragState;
+    var dt = ds.lastFrameTime ? (now - ds.lastFrameTime) / 1000 : (1 / 60);
+    if (dt < 0.001) dt = 0.001;
+    else if (dt > 0.05) dt = 0.05;
+    ds.lastFrameTime = now;
+
+    var visualX = ds.targetX;
+    var visualY = ds.targetY;
+    if (ds.lastTarget) {
+      var snapLeft = ds.geo.originLeft + ds.lastTarget.col * ds.geo.pitch;
+      var snapTop = ds.geo.originTop + ds.lastTarget.row * ds.geo.pitch;
+      visualX = ds.targetX * 0.76 + snapLeft * 0.24;
+      visualY = ds.targetY * 0.76 + snapTop * 0.24;
+    }
+
+    var posAlpha = 1 - Math.exp(-32 * dt);
+    var scaleAlpha = 1 - Math.exp(-26 * dt);
+
+    ds.renderX += (visualX - ds.renderX) * posAlpha;
+    ds.renderY += (visualY - ds.renderY) * posAlpha;
+    ds.renderScale += (1.0 - ds.renderScale) * scaleAlpha;
+
+    applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale);
+
+    if (typeof root.requestAnimationFrame === 'function') {
+      ds.rafId = root.requestAnimationFrame(stepDragFrame);
+    }
+  }
+
+  function startDragLoop(ds) {
+    if (typeof root.requestAnimationFrame !== 'function') {
+      applyGhostTransform(ds.targetX, ds.targetY, 1.0);
+      return;
+    }
+    ds.lastFrameTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    ds.rafId = root.requestAnimationFrame(stepDragFrame);
+  }
+
+  function stopDragLoop(ds) {
+    if (ds && ds.rafId && typeof root.cancelAnimationFrame === 'function') {
+      root.cancelAnimationFrame(ds.rafId);
+      ds.rafId = null;
+    }
+  }
+
+  function positionDragGhost(clientX, clientY) {
+    if (!dragState) return;
+    var coords = computeDragTarget(dragState, clientX, clientY);
+    dragState.targetX = coords.left;
+    dragState.targetY = coords.top;
+    updateDragSnapPreview(dragState, coords.left, coords.top);
+    if (typeof root.requestAnimationFrame !== 'function') {
+      applyGhostTransform(coords.left, coords.top, 1.0);
+    }
+  }
+
+  function cancelPendingReturn() {
+    if (returnTimer) {
+      clearTimeout(returnTimer);
+      returnTimer = null;
+    }
+    if (dom.dragGhost) {
+      dom.dragGhost.classList.remove('is-returning');
+      dom.dragGhost.style.opacity = '';
+    }
+    for (var i = 0; i < 3; i++) {
+      if (dom.traySlots[i]) {
+        dom.traySlots[i].classList.remove('is-dragging-source');
+      }
+    }
+  }
+
+  function cleanupDragUI(immediate) {
+    stopDragLoop(dragState);
+    if (immediate !== false) {
+      cancelPendingReturn();
+    }
     if (dragState && dom.traySlots[dragState.slotIndex]) {
       dom.traySlots[dragState.slotIndex].classList.remove('is-dragging-source');
     }
-    dom.dragGhost.hidden = true;
-    dom.dragGhost.innerHTML = '';
-    dom.dragGhost.style.transform = '';
+    if (dom.dragGhost) {
+      dom.dragGhost.hidden = true;
+      dom.dragGhost.innerHTML = '';
+      dom.dragGhost.style.transform = '';
+      dom.dragGhost.style.opacity = '';
+    }
     clearPreview();
     dragState = null;
+  }
+
+  function animateReturnToTray(ds) {
+    stopDragLoop(ds);
+    clearPreview();
+    Sound.playCancel();
+
+    var slotIdx = ds.slotIndex;
+    var slotEl = dom.traySlots[slotIdx];
+    dragState = null;
+
+    if (!slotEl || !dom.dragGhost || dom.dragGhost.hidden) {
+      cleanupDragUI(true);
+      return;
+    }
+
+    var rect = slotEl.getBoundingClientRect();
+    var returnLeft = (rect.left + rect.width / 2) - ds.ghostWidth / 2;
+    var returnTop = (rect.top + rect.height / 2) - ds.ghostHeight / 2;
+
+    dom.dragGhost.classList.add('is-returning');
+    void dom.dragGhost.offsetWidth;
+    applyGhostTransform(returnLeft, returnTop, ds.startScale || 0.6);
+    dom.dragGhost.style.opacity = '0.85';
+
+    returnTimer = setTimeout(function () {
+      returnTimer = null;
+      if (dom.dragGhost) {
+        dom.dragGhost.classList.remove('is-returning');
+        dom.dragGhost.hidden = true;
+        dom.dragGhost.innerHTML = '';
+        dom.dragGhost.style.transform = '';
+        dom.dragGhost.style.opacity = '';
+      }
+      if (slotEl) {
+        slotEl.classList.remove('is-dragging-source');
+      }
+    }, 170);
   }
 
   function handleSlotPointerDown(slotIndex, e) {
     if (isAnimatingClear || isGameOverFlow) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    Sound.unlock();
+    cancelPendingReturn();
+    if (dragState) {
+      cleanupDragUI(true);
+    }
 
     var piece = state.tray[slotIndex];
     if (!piece || !Engine.hasValidPlacement(state.board, piece)) return;
@@ -835,6 +1012,10 @@
     }
 
     var geo = getBoardGeometry();
+    var touchLift = e.pointerType === 'touch'
+      ? Math.round(Math.min(92, Math.max(74, geo.cellSize * 2.05)))
+      : 0;
+
     dragState = {
       slotIndex: slotIndex,
       piece: piece,
@@ -842,12 +1023,21 @@
       pointerType: e.pointerType || 'mouse',
       startX: e.clientX,
       startY: e.clientY,
-      touchOffsetY: e.pointerType === 'touch' ? TOUCH_DRAG_OFFSET_Y : 0,
+      touchOffsetY: touchLift,
       isDragging: false,
       geo: geo,
       ghostWidth: 0,
       ghostHeight: 0,
-      lastTarget: null
+      startScale: 0.65,
+      renderX: 0,
+      renderY: 0,
+      renderScale: 0.65,
+      targetX: 0,
+      targetY: 0,
+      rafId: null,
+      lastFrameTime: 0,
+      lastTarget: null,
+      lastClearSig: ''
     };
   }
 
@@ -862,15 +1052,40 @@
       var threshold = dragState.pointerType === 'touch' ? 3 : DRAG_THRESHOLD_PX;
       if (dist < threshold) return;
 
+      var slotEl = dom.traySlots[dragState.slotIndex];
+      var pieceEl = slotEl ? slotEl.querySelector('.tray-piece') : null;
+      var sourceRect = (pieceEl || slotEl).getBoundingClientRect();
+
       dragState.isDragging = true;
-      selectedSlot = null;
-      renderTray();
-      dom.traySlots[dragState.slotIndex].classList.add('is-dragging-source');
+      if (selectedSlot !== null) {
+        selectedSlot = null;
+        renderTray();
+      }
+
       dragState.geo = getBoardGeometry();
       var size = buildDragGhost(dragState.piece, dragState.geo);
       dragState.ghostWidth = size.width;
       dragState.ghostHeight = size.height;
+
+      var startScale = Math.max(0.45, Math.min(0.85, sourceRect.width / Math.max(1, size.width)));
+      dragState.startScale = startScale;
+      dragState.renderScale = startScale;
+      dragState.renderX = (sourceRect.left + sourceRect.width / 2) - size.width / 2;
+      dragState.renderY = (sourceRect.top + sourceRect.height / 2) - size.height / 2;
+
+      if (slotEl) {
+        slotEl.classList.add('is-dragging-source');
+      }
+
+      var coords = computeDragTarget(dragState, e.clientX, e.clientY);
+      dragState.targetX = coords.left;
+      dragState.targetY = coords.top;
+      applyGhostTransform(dragState.renderX, dragState.renderY, dragState.renderScale);
+
+      updateDragSnapPreview(dragState, coords.left, coords.top);
+      startDragLoop(dragState);
       Sound.playPickup();
+      return;
     }
 
     positionDragGhost(e.clientX, e.clientY);
@@ -879,9 +1094,10 @@
   function handleSlotPointerUp(e) {
     if (!dragState || e.pointerId !== dragState.pointerId) return;
 
-    var wasDragging = dragState.isDragging;
-    var slotIndex = dragState.slotIndex;
-    var target = dragState.lastTarget;
+    var ds = dragState;
+    var wasDragging = ds.isDragging;
+    var slotIndex = ds.slotIndex;
+    var target = ds.lastTarget;
 
     var slotEl = dom.traySlots[slotIndex];
     try {
@@ -892,23 +1108,28 @@
       // Ignore
     }
 
-    cleanupDragUI();
-
     if (!wasDragging) {
-      // Click-to-select toggle
+      cleanupDragUI(true);
       toggleSelectSlot(slotIndex);
       return;
     }
 
     if (target) {
+      cleanupDragUI(true);
       commitPlacement(slotIndex, target.row, target.col);
+    } else {
+      animateReturnToTray(ds);
     }
   }
 
   function handleSlotPointerCancel(e) {
     if (!dragState) return;
     if (e && dragState.pointerId !== e.pointerId) return;
-    cleanupDragUI();
+    if (dragState.isDragging) {
+      animateReturnToTray(dragState);
+    } else {
+      cleanupDragUI(true);
+    }
   }
 
   function toggleSelectSlot(slotIndex) {
@@ -1085,11 +1306,32 @@
     }
   }
 
+  function triggerTrayDealAnimation() {
+    if (!dom.pieceTray) return;
+    if (dealTimer) {
+      clearTimeout(dealTimer);
+      dealTimer = null;
+    }
+    dom.pieceTray.classList.remove('is-dealing');
+    void dom.pieceTray.offsetWidth;
+    dom.pieceTray.classList.add('is-dealing');
+    dealTimer = setTimeout(function () {
+      dealTimer = null;
+      if (dom.pieceTray) {
+        dom.pieceTray.classList.remove('is-dealing');
+      }
+    }, 380);
+  }
+
   function finishPostMove(needsRefill) {
     if (needsRefill) {
       state.tray = Engine.generateTray(state.board, state.score);
+      Sound.playTrayDeal();
     }
     renderTray();
+    if (needsRefill) {
+      triggerTrayDealAnimation();
+    }
     saveState();
 
     if (!Engine.hasAnyValidMove(state.board, state.tray)) {
@@ -1103,7 +1345,7 @@
     if (isGameOverFlow) return;
     isGameOverFlow = true;
     selectedSlot = null;
-    cleanupDragUI();
+    cleanupDragUI(true);
     renderTray();
 
     Sound.playGameOver();
@@ -1460,6 +1702,7 @@
       btn.textContent = preset.labelVi;
       (function (p) {
         btn.addEventListener('click', function () {
+          Sound.playClick();
           state.activeChapters = p.chapterIds.slice();
           state.queue = [];
           saveState();
@@ -1494,6 +1737,7 @@
           } else {
             state.activeChapters.push(chapter.id);
           }
+          Sound.playClick();
           state.queue = [];
           saveState();
           renderScopeModal();
@@ -1637,8 +1881,9 @@
     if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
     if (clearTimer) { clearTimeout(clearTimer); clearTimer = null; }
     if (reviveTimer) { clearTimeout(reviveTimer); reviveTimer = null; }
+    if (dealTimer) { clearTimeout(dealTimer); dealTimer = null; }
 
-    cleanupDragUI();
+    cleanupDragUI(true);
     hideBoardToast();
 
     isAnimatingClear = false;
@@ -1652,6 +1897,7 @@
     state = createFreshState(true);
     renderBoard();
     renderTray();
+    triggerTrayDealAnimation();
     updateScoreUI(true);
     updateAccuracyAndBadges();
     saveState();
@@ -1690,6 +1936,7 @@
     // Header actions
     if (dom.btnTheme) {
       dom.btnTheme.addEventListener('click', function () {
+        Sound.playClick();
         state.theme = state.theme === 'dark' ? 'light' : 'dark';
         applyTheme(state.theme);
         saveState();
@@ -1705,15 +1952,22 @@
 
     if (dom.btnRestart) {
       dom.btnRestart.addEventListener('click', function () {
+        Sound.playTrayDeal();
         restartGame();
       });
     }
 
     if (dom.btnScope) {
-      dom.btnScope.addEventListener('click', openScopeModal);
+      dom.btnScope.addEventListener('click', function () {
+        Sound.playClick();
+        openScopeModal();
+      });
     }
     if (dom.btnScopeClose) {
-      dom.btnScopeClose.addEventListener('click', closeScopeModal);
+      dom.btnScopeClose.addEventListener('click', function () {
+        Sound.playClick();
+        closeScopeModal();
+      });
     }
     if (dom.scopeModal) {
       dom.scopeModal.addEventListener('click', function (e) {
@@ -1722,13 +1976,22 @@
     }
 
     if (dom.btnJournal) {
-      dom.btnJournal.addEventListener('click', openJournalDrawer);
+      dom.btnJournal.addEventListener('click', function () {
+        Sound.playClick();
+        openJournalDrawer();
+      });
     }
     if (dom.quizAccuracyBtn) {
-      dom.quizAccuracyBtn.addEventListener('click', openJournalDrawer);
+      dom.quizAccuracyBtn.addEventListener('click', function () {
+        Sound.playClick();
+        openJournalDrawer();
+      });
     }
     if (dom.btnJournalClose) {
-      dom.btnJournalClose.addEventListener('click', closeJournalDrawer);
+      dom.btnJournalClose.addEventListener('click', function () {
+        Sound.playClick();
+        closeJournalDrawer();
+      });
     }
     if (dom.journalDrawer) {
       dom.journalDrawer.addEventListener('click', function (e) {
@@ -1736,7 +1999,10 @@
       });
     }
     if (dom.btnResetStats) {
-      dom.btnResetStats.addEventListener('click', resetStats);
+      dom.btnResetStats.addEventListener('click', function () {
+        Sound.playClick();
+        resetStats();
+      });
     }
 
     // Quiz modal controls
@@ -1745,6 +2011,7 @@
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-lang');
           if (mode === 'both' || mode === 'vi' || mode === 'en') {
+            Sound.playClick();
             applyLangMode(mode);
             saveState();
           }
@@ -1765,11 +2032,13 @@
     }
     if (dom.btnQuizPractice) {
       dom.btnQuizPractice.addEventListener('click', function () {
+        Sound.playClick();
         openQuizModal({ isPractice: true });
       });
     }
     if (dom.btnQuizNewGame) {
       dom.btnQuizNewGame.addEventListener('click', function () {
+        Sound.playTrayDeal();
         restartGame();
       });
     }

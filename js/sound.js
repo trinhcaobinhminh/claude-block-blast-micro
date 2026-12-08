@@ -6,7 +6,11 @@
   var STORAGE_KEY = 'claude_micro_blast_muted';
   var audioCtx = null;
   var masterGain = null;
+  var compressor = null;
   var muted = false;
+  var iosUnlocked = false;
+  var lastSnapAt = 0;
+  var lastPreviewAt = 0;
 
   function loadMutePreference() {
     try {
@@ -31,10 +35,7 @@
 
   muted = loadMutePreference();
 
-  function getContext() {
-    if (muted) {
-      return null;
-    }
+  function ensureGraph() {
     try {
       var AudioCtx = global.AudioContext || global.webkitAudioContext;
       if (!AudioCtx) {
@@ -43,13 +44,19 @@
       if (!audioCtx) {
         audioCtx = new AudioCtx();
         masterGain = audioCtx.createGain();
-        masterGain.gain.setValueAtTime(0.85, audioCtx.currentTime);
-        masterGain.connect(audioCtx.destination);
-      }
-      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-        var resumePromise = audioCtx.resume();
-        if (resumePromise && typeof resumePromise.catch === 'function') {
-          resumePromise.catch(function () {});
+        masterGain.gain.setValueAtTime(muted ? 0.0 : 0.95, audioCtx.currentTime);
+
+        if (typeof audioCtx.createDynamicsCompressor === 'function') {
+          compressor = audioCtx.createDynamicsCompressor();
+          compressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
+          compressor.knee.setValueAtTime(18, audioCtx.currentTime);
+          compressor.ratio.setValueAtTime(4, audioCtx.currentTime);
+          compressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
+          compressor.release.setValueAtTime(0.12, audioCtx.currentTime);
+          masterGain.connect(compressor);
+          compressor.connect(audioCtx.destination);
+        } else {
+          masterGain.connect(audioCtx.destination);
         }
       }
       return audioCtx;
@@ -58,21 +65,89 @@
     }
   }
 
+  function unlock() {
+    var ctx = ensureGraph();
+    if (!ctx) {
+      return false;
+    }
+    try {
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        var resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === 'function') {
+          resumePromise.catch(function () {});
+        }
+      }
+      if (!iosUnlocked && typeof ctx.createBuffer === 'function' && typeof ctx.createBufferSource === 'function') {
+        var buffer = ctx.createBuffer(1, 1, 22050);
+        var source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+        iosUnlocked = true;
+      }
+    } catch (e) {
+      // Fail silently if unlock is blocked
+    }
+    return true;
+  }
+
+  function bindUnlockListeners() {
+    if (!global || typeof global.addEventListener !== 'function') {
+      return;
+    }
+    function handleGesture() {
+      unlock();
+      if (audioCtx && audioCtx.state === 'running' && iosUnlocked) {
+        global.removeEventListener('touchstart', handleGesture, true);
+        global.removeEventListener('pointerdown', handleGesture, true);
+        global.removeEventListener('click', handleGesture, true);
+        global.removeEventListener('keydown', handleGesture, true);
+      }
+    }
+    global.addEventListener('touchstart', handleGesture, { capture: true, passive: true });
+    global.addEventListener('pointerdown', handleGesture, { capture: true, passive: true });
+    global.addEventListener('click', handleGesture, { capture: true, passive: true });
+    global.addEventListener('keydown', handleGesture, { capture: true, passive: true });
+  }
+
+  bindUnlockListeners();
+
+  function getContext() {
+    if (muted) {
+      return null;
+    }
+    var ctx = ensureGraph();
+    if (!ctx) {
+      return null;
+    }
+    try {
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        var resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === 'function') {
+          resumePromise.catch(function () {});
+        }
+      }
+    } catch (e) {
+      // Ignore
+    }
+    return ctx;
+  }
+
   function playTone(opts) {
     var ctx = opts.ctx || getContext();
     if (!ctx || !masterGain) {
       return;
     }
     try {
-      var start = opts.startTime !== undefined ? opts.startTime : ctx.currentTime + 0.005;
+      var start = opts.startTime !== undefined ? opts.startTime : ctx.currentTime + 0.002;
       var duration = opts.duration || 0.12;
-      var attack = opts.attack !== undefined ? opts.attack : 0.006;
-      var peakGain = Math.max(0.001, opts.gain !== undefined ? opts.gain : 0.12);
+      var attack = opts.attack !== undefined ? opts.attack : 0.004;
+      var peakGain = Math.max(0.001, opts.gain !== undefined ? opts.gain : 0.18);
       var type = opts.type || 'sine';
       var freqStart = opts.freqStart || 440;
       var freqEnd = opts.freqEnd !== undefined ? opts.freqEnd : freqStart;
-      var filterFreq = opts.filterFreq || 2600;
-      var filterQ = opts.filterQ !== undefined ? opts.filterQ : 0.7;
+      var filterFreq = opts.filterFreq || 3400;
+      var filterQ = opts.filterQ !== undefined ? opts.filterQ : 0.8;
 
       var osc = ctx.createOscillator();
       var filter = ctx.createBiquadFilter();
@@ -81,7 +156,7 @@
       osc.type = type;
       osc.frequency.setValueAtTime(freqStart, start);
       if (freqEnd !== freqStart) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), start + duration);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), start + duration);
       }
 
       filter.type = 'lowpass';
@@ -97,7 +172,7 @@
       gainNode.connect(masterGain);
 
       osc.start(start);
-      osc.stop(start + duration + 0.02);
+      osc.stop(start + duration + 0.025);
     } catch (e) {
       // Fail silently if Web Audio scheduling fails
     }
@@ -112,7 +187,7 @@
     saveMutePreference(muted);
     try {
       if (masterGain && audioCtx) {
-        masterGain.gain.setTargetAtTime(muted ? 0.0 : 0.85, audioCtx.currentTime, 0.015);
+        masterGain.gain.setTargetAtTime(muted ? 0.0 : 0.95, audioCtx.currentTime, 0.015);
       }
     } catch (e) {
       // Ignore gain update errors
@@ -121,205 +196,230 @@
 
   function toggleMute() {
     setMuted(!muted);
+    if (!muted) {
+      unlock();
+      playClick();
+    }
     return muted;
   }
 
-  // Subtle soft wooden tap when picking up a tray piece
+  // Crisp tactile wooden pop when picking up a tray piece
   function playPickup() {
+    unlock();
     var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
-    var now = ctx.currentTime + 0.004;
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.002;
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.055,
-      attack: 0.003,
-      gain: 0.085,
+      duration: 0.062,
+      attack: 0.002,
+      gain: 0.26,
       type: 'triangle',
-      freqStart: 460,
-      freqEnd: 240,
-      filterFreq: 1350
+      freqStart: 500,
+      freqEnd: 780,
+      filterFreq: 2600
+    });
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.032,
+      attack: 0.002,
+      gain: 0.11,
+      type: 'sine',
+      freqStart: 1280,
+      freqEnd: 1520,
+      filterFreq: 3400
     });
   }
 
-  // Warm ceramic thock proportional to piece cellCount (1..9)
+  // Subtle ceramic cell-lock tick while gliding across valid cells (throttled)
+  function playSnap() {
+    var nowMs = Date.now();
+    if (nowMs - lastSnapAt < 45) return;
+    lastSnapAt = nowMs;
+
+    var ctx = getContext();
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.001;
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.022,
+      attack: 0.002,
+      gain: 0.1,
+      type: 'sine',
+      freqStart: 980,
+      freqEnd: 740,
+      filterFreq: 2800
+    });
+  }
+
+  // Soft warm glass ping when preview detects imminent line clear (throttled)
+  function playClearPreview() {
+    var nowMs = Date.now();
+    if (nowMs - lastPreviewAt < 120) return;
+    lastPreviewAt = nowMs;
+
+    var ctx = getContext();
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.002;
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.12,
+      attack: 0.004,
+      gain: 0.1,
+      type: 'sine',
+      freqStart: 1174.66,
+      freqEnd: 1318.51,
+      filterFreq: 3500
+    });
+  }
+
+  // Punchy 2-layer ceramic/marimba thock proportional to piece cellCount (1..9)
   function playPlace(cellCount) {
     var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
+    if (!ctx) return;
     var count = Math.max(1, Math.min(9, Number(cellCount) || 3));
-    var now = ctx.currentTime + 0.004;
+    var now = ctx.currentTime + 0.002;
 
-    // Deeper body resonance for larger pieces
-    var bodyStart = 235 - count * 10;
-    var bodyEnd = 96 - count * 3;
-    var bodyGain = 0.11 + count * 0.008;
+    var bodyStart = 310 - count * 12;
+    var bodyEnd = 145 - count * 5;
+    var bodyGain = 0.28 + count * 0.008;
 
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.085 + count * 0.004,
-      attack: 0.003,
+      duration: 0.095 + count * 0.005,
+      attack: 0.002,
       gain: bodyGain,
       type: 'triangle',
       freqStart: bodyStart,
       freqEnd: bodyEnd,
-      filterFreq: 900
+      filterFreq: 1850
     });
 
-    // Soft ceramic rim overtone
+    // Crisp woodblock transient audible on iPhone speakers
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.045,
+      duration: 0.048,
       attack: 0.002,
-      gain: 0.055,
+      gain: 0.18,
       type: 'sine',
-      freqStart: 540 - count * 18,
-      freqEnd: 380 - count * 12,
-      filterFreq: 1700
+      freqStart: 960 - count * 22,
+      freqEnd: 620 - count * 14,
+      filterFreq: 3200
     });
   }
 
-  // Ascending warm pentatonic chime scaling gently with combo and lineCount
+  // Soft muted descending wood tap when a piece returns to tray
+  function playCancel() {
+    var ctx = getContext();
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.002;
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.075,
+      attack: 0.003,
+      gain: 0.16,
+      type: 'triangle',
+      freqStart: 340,
+      freqEnd: 210,
+      filterFreq: 1600
+    });
+  }
+
+  // Light 3-note ascending wooden shuffle when dealing a new 3-piece tray
+  function playTrayDeal() {
+    var ctx = getContext();
+    if (!ctx) return;
+    var notes = [523.25, 659.25, 783.99];
+    var now = ctx.currentTime + 0.004;
+    for (var i = 0; i < notes.length; i++) {
+      playTone({
+        ctx: ctx,
+        startTime: now + i * 0.042,
+        duration: 0.08,
+        attack: 0.003,
+        gain: 0.14,
+        type: 'triangle',
+        freqStart: notes[i],
+        freqEnd: notes[i] * 1.03,
+        filterFreq: 2800
+      });
+    }
+  }
+
+  // Crisp subtle UI button click
+  function playClick() {
+    unlock();
+    var ctx = getContext();
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.001;
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.024,
+      attack: 0.002,
+      gain: 0.12,
+      type: 'sine',
+      freqStart: 760,
+      freqEnd: 580,
+      filterFreq: 2600
+    });
+  }
+
+  // Joyful ascending pentatonic marimba + bell harmonic scaling with lineCount & combo
   function playClear(lineCount, combo) {
     var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
+    if (!ctx) return;
     var lines = Math.max(1, Math.min(6, Number(lineCount) || 1));
     var comboLevel = Math.max(1, Math.min(8, Number(combo) || 1));
 
-    // C major pentatonic across two octaves
     var scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98];
     var baseIdx = Math.min(comboLevel - 1, 4);
     var noteCount = Math.min(5, lines + 1);
-    var now = ctx.currentTime + 0.005;
+    var now = ctx.currentTime + 0.004;
 
     for (var i = 0; i < noteCount; i++) {
       var idx = Math.min(scale.length - 1, baseIdx + i);
       var freq = scale[idx];
-      var t = now + i * 0.055;
+      var t = now + i * 0.05;
 
       playTone({
         ctx: ctx,
         startTime: t,
         duration: 0.34,
-        attack: 0.006,
-        gain: 0.105,
+        attack: 0.005,
+        gain: 0.28 + Math.min(0.06, (lines - 1) * 0.02),
         type: 'sine',
         freqStart: freq,
         freqEnd: freq,
-        filterFreq: 2800
+        filterFreq: 3600
       });
 
-      // Gentle warm woody harmonic
       playTone({
         ctx: ctx,
         startTime: t,
         duration: 0.16,
-        attack: 0.004,
-        gain: 0.032,
+        attack: 0.003,
+        gain: 0.11,
         type: 'triangle',
         freqStart: freq * 2,
         freqEnd: freq * 2,
-        filterFreq: 2400
+        filterFreq: 3400
       });
     }
   }
 
-  // Gentle warm major-9th arpeggio on All-Clear
+  // Celebratory warm major-9th celesta arpeggio on All-Clear
   function playAllClear() {
     var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
-    var notes = [261.63, 329.63, 392.0, 493.88, 587.33, 783.99];
-    var now = ctx.currentTime + 0.006;
-
-    for (var i = 0; i < notes.length; i++) {
-      var t = now + i * 0.065;
-      playTone({
-        ctx: ctx,
-        startTime: t,
-        duration: 0.65,
-        attack: 0.012,
-        gain: 0.09,
-        type: 'sine',
-        freqStart: notes[i],
-        freqEnd: notes[i],
-        filterFreq: 2600
-      });
-      playTone({
-        ctx: ctx,
-        startTime: t,
-        duration: 0.28,
-        attack: 0.008,
-        gain: 0.025,
-        type: 'triangle',
-        freqStart: notes[i] * 1.5,
-        freqEnd: notes[i] * 1.5,
-        filterFreq: 2200
-      });
-    }
-  }
-
-  // Calm descending minor third chime on Game Over
-  function playGameOver() {
-    var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
-    var now = ctx.currentTime + 0.006;
-
-    // G4 -> E4 descending minor third + soft E3 warm undertone
-    playTone({
-      ctx: ctx,
-      startTime: now,
-      duration: 0.36,
-      attack: 0.01,
-      gain: 0.1,
-      type: 'sine',
-      freqStart: 392.0,
-      freqEnd: 389.0,
-      filterFreq: 1600
-    });
-
-    playTone({
-      ctx: ctx,
-      startTime: now + 0.17,
-      duration: 0.56,
-      attack: 0.012,
-      gain: 0.11,
-      type: 'sine',
-      freqStart: 329.63,
-      freqEnd: 326.0,
-      filterFreq: 1400
-    });
-
-    playTone({
-      ctx: ctx,
-      startTime: now + 0.17,
-      duration: 0.52,
-      attack: 0.018,
-      gain: 0.045,
-      type: 'triangle',
-      freqStart: 164.81,
-      freqEnd: 164.81,
-      filterFreq: 750
-    });
-  }
-
-  // Crisp warm ascending chime for correct quiz answer
-  function playQuizCorrect() {
-    var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
-    var notes = [523.25, 659.25, 783.99, 1046.5];
+    if (!ctx) return;
+    var notes = [392.0, 493.88, 587.33, 659.25, 783.99, 1046.5];
     var now = ctx.currentTime + 0.005;
 
     for (var i = 0; i < notes.length; i++) {
@@ -327,106 +427,177 @@
       playTone({
         ctx: ctx,
         startTime: t,
-        duration: i === notes.length - 1 ? 0.48 : 0.24,
-        attack: 0.005,
-        gain: 0.1,
+        duration: 0.62,
+        attack: 0.008,
+        gain: 0.26,
         type: 'sine',
         freqStart: notes[i],
         freqEnd: notes[i],
-        filterFreq: 3000
+        filterFreq: 3600
       });
       playTone({
         ctx: ctx,
         startTime: t,
-        duration: 0.14,
-        attack: 0.004,
-        gain: 0.03,
+        duration: 0.28,
+        attack: 0.005,
+        gain: 0.09,
         type: 'triangle',
-        freqStart: notes[i] * 2,
-        freqEnd: notes[i] * 2,
-        filterFreq: 2500
+        freqStart: notes[i] * 1.5,
+        freqEnd: notes[i] * 1.5,
+        filterFreq: 3200
       });
     }
   }
 
-  // Soft muffled low wood tap for wrong quiz answer
+  // Expressive warm descending 3-note cadence on Game Over
+  function playGameOver() {
+    var ctx = getContext();
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.005;
+
+    var seq = [
+      { f: 523.25, t: 0, dur: 0.22 },
+      { f: 440.0, t: 0.13, dur: 0.24 },
+      { f: 329.63, t: 0.27, dur: 0.52 }
+    ];
+    for (var i = 0; i < seq.length; i++) {
+      playTone({
+        ctx: ctx,
+        startTime: now + seq[i].t,
+        duration: seq[i].dur,
+        attack: 0.008,
+        gain: 0.24,
+        type: 'sine',
+        freqStart: seq[i].f,
+        freqEnd: seq[i].f * 0.985,
+        filterFreq: 2400
+      });
+      playTone({
+        ctx: ctx,
+        startTime: now + seq[i].t,
+        duration: seq[i].dur * 0.75,
+        attack: 0.008,
+        gain: 0.09,
+        type: 'triangle',
+        freqStart: seq[i].f * 1.5,
+        freqEnd: seq[i].f * 1.48,
+        filterFreq: 2200
+      });
+    }
+  }
+
+  // Bright ascending success chime (C5 -> E5 -> G5 -> C6)
+  function playQuizCorrect() {
+    var ctx = getContext();
+    if (!ctx) return;
+    var notes = [523.25, 659.25, 783.99, 1046.5];
+    var now = ctx.currentTime + 0.004;
+
+    for (var i = 0; i < notes.length; i++) {
+      var t = now + i * 0.058;
+      playTone({
+        ctx: ctx,
+        startTime: t,
+        duration: i === notes.length - 1 ? 0.5 : 0.24,
+        attack: 0.004,
+        gain: 0.28,
+        type: 'sine',
+        freqStart: notes[i],
+        freqEnd: notes[i],
+        filterFreq: 3600
+      });
+      playTone({
+        ctx: ctx,
+        startTime: t,
+        duration: 0.15,
+        attack: 0.003,
+        gain: 0.1,
+        type: 'triangle',
+        freqStart: notes[i] * 2,
+        freqEnd: notes[i] * 2,
+        filterFreq: 3400
+      });
+    }
+  }
+
+  // Warm muted low double-thud for wrong quiz answer
   function playQuizWrong() {
     var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
+    if (!ctx) return;
+    var now = ctx.currentTime + 0.004;
+
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.12,
+      attack: 0.004,
+      gain: 0.24,
+      type: 'triangle',
+      freqStart: 230,
+      freqEnd: 175,
+      filterFreq: 1100
+    });
+
+    playTone({
+      ctx: ctx,
+      startTime: now + 0.1,
+      duration: 0.16,
+      attack: 0.004,
+      gain: 0.22,
+      type: 'sine',
+      freqStart: 185,
+      freqEnd: 138,
+      filterFreq: 950
+    });
+  }
+
+  // Uplifting warm terracotta boom + shimmering ascending chord for Revive Blast
+  function playRevive() {
+    var ctx = getContext();
+    if (!ctx) return;
     var now = ctx.currentTime + 0.005;
 
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.11,
-      attack: 0.005,
-      gain: 0.11,
+      duration: 0.45,
+      attack: 0.014,
+      gain: 0.28,
       type: 'triangle',
-      freqStart: 175,
-      freqEnd: 128,
-      filterFreq: 480
+      freqStart: 240,
+      freqEnd: 659.25,
+      filterFreq: 2600,
+      filterQ: 1.4
     });
 
-    playTone({
-      ctx: ctx,
-      startTime: now + 0.095,
-      duration: 0.14,
-      attack: 0.005,
-      gain: 0.09,
-      type: 'sine',
-      freqStart: 145,
-      freqEnd: 108,
-      filterFreq: 420
-    });
-  }
-
-  // Hopeful upward resonant sweep for Revive Blast
-  function playRevive() {
-    var ctx = getContext();
-    if (!ctx) {
-      return;
-    }
-    var now = ctx.currentTime + 0.006;
-
-    // Warm upward resonant sweep
-    playTone({
-      ctx: ctx,
-      startTime: now,
-      duration: 0.48,
-      attack: 0.02,
-      gain: 0.105,
-      type: 'sine',
-      freqStart: 220,
-      freqEnd: 587.33,
-      filterFreq: 1900,
-      filterQ: 1.8
-    });
-
-    // Hopeful ascending triad shimmer
-    var chord = [261.63, 392.0, 523.25, 659.25];
+    var chord = [392.0, 523.25, 659.25, 783.99, 1046.5];
     for (var i = 0; i < chord.length; i++) {
       playTone({
         ctx: ctx,
-        startTime: now + 0.08 + i * 0.065,
-        duration: 0.46,
-        attack: 0.012,
-        gain: 0.075,
-        type: 'triangle',
+        startTime: now + 0.06 + i * 0.055,
+        duration: 0.44,
+        attack: 0.008,
+        gain: 0.18,
+        type: 'sine',
         freqStart: chord[i],
         freqEnd: chord[i],
-        filterFreq: 2400
+        filterFreq: 3600
       });
     }
   }
 
   global.MicroBlast.Sound = {
+    unlock: unlock,
     isMuted: isMuted,
     setMuted: setMuted,
     toggleMute: toggleMute,
     playPickup: playPickup,
+    playSnap: playSnap,
+    playClearPreview: playClearPreview,
     playPlace: playPlace,
+    playCancel: playCancel,
+    playTrayDeal: playTrayDeal,
+    playClick: playClick,
     playClear: playClear,
     playAllClear: playAllClear,
     playGameOver: playGameOver,

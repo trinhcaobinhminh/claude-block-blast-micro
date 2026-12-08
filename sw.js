@@ -1,16 +1,19 @@
-const CACHE_VERSION = 'claude-blast-micro-v1';
+const CACHE_VERSION = 'micro-blast-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './styles.css?v=2',
   './manifest.webmanifest',
+  './manifest.webmanifest?v=2',
   './js/questions.js',
   './js/sound.js',
   './js/engine.js',
   './js/app.js',
   './icons/icon-180.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-180.png?v=2',
+  './icons/icon-192.png?v=2',
+  './icons/icon-512.png?v=2'
 ];
 
 self.addEventListener('install', (event) => {
@@ -37,24 +40,24 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cache-first for same-origin app assets so iPhone offline play is instant
+  // Network-first with cache fallback for same-origin app assets so v2 updates load right away when online
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
+      fetch(request)
+        .then((response) => {
           if (response && response.status === 200 && response.type === 'basic') {
             const copy = response.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
           }
           return response;
-        }).catch(() => {
+        })
+        .catch(() => caches.match(request).then((cached) => {
+          if (cached) return cached;
           if (request.mode === 'navigate') {
             return caches.match('./index.html');
           }
           return undefined;
-        });
-      })
+        }))
     );
     return;
   }
