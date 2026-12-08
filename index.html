@@ -10,13 +10,13 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Micro Blast">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=2">
-  <link rel="manifest" href="manifest.webmanifest?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=3">
+  <link rel="manifest" href="manifest.webmanifest?v=3">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FAF9F5'/%3E%3Crect x='4.5' y='4.5' width='10.2' height='10.2' rx='2.6' fill='%23D97757'/%3E%3Crect x='4.5' y='17.3' width='10.2' height='10.2' rx='2.6' fill='%23CFA046'/%3E%3Crect x='17.3' y='17.3' width='10.2' height='10.2' rx='2.6' fill='%23648C6E'/%3E%3Cpath d='M22.4 3.5l1.6 4.5 4.5 1.6-4.5 1.6-1.6 4.5-1.6-4.5-4.5-1.6 4.5-1.6z' fill='%23D97757'/%3E%3Ccircle cx='22.4' cy='9.6' r='1.4' fill='%23F4C86A'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
   <div class="app-shell">
@@ -35,7 +35,7 @@
         </span>
         <div class="brand-text">
           <h1>Micro Blast</h1>
-          <span class="brand-sub">Ch. 1–14 · v2.0</span>
+          <span class="brand-sub">Ch. 1–14 · v3.0</span>
         </div>
       </div>
 
@@ -117,7 +117,9 @@
       <section class="board-shell" aria-label="Khu vực bảng xếp khối">
         <div id="board-container" class="board-container">
           <div id="game-board" class="game-board" role="grid" aria-label="Bảng Block Blast 8×8"></div>
-          <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+          <div id="fx-layer" class="fx-layer" aria-hidden="true">
+            <canvas id="fx-canvas" class="fx-canvas"></canvas>
+          </div>
           <div id="board-toast" class="board-toast" role="status" aria-live="polite" hidden></div>
         </div>
       </section>

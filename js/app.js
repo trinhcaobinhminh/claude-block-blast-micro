@@ -10,15 +10,16 @@
   var DRAG_THRESHOLD_PX = 4;
 
   var TILE_HEX = {
-    terracotta: '#D97757',
-    ochre: '#CFA046',
-    sage: '#648C6E',
-    slate: '#5C7D99',
-    fig: '#8C6880',
-    sienna: '#BA6346',
-    teal: '#4E8082'
+    terracotta: '#D47353',
+    ochre: '#C89941',
+    sage: '#5E8768',
+    slate: '#567792',
+    fig: '#86637A',
+    sienna: '#B45E42',
+    teal: '#497A7C'
   };
 
+  var FIREWORK_PALETTE = ['#D47353', '#F4C86A', '#FFF4DC', '#E39276', '#5E8768', '#567792'];
   var LETTERS = ['A', 'B', 'C', 'D'];
 
   var noopSound = {
@@ -38,7 +39,8 @@
     playGameOver: function () {},
     playQuizCorrect: function () {},
     playQuizWrong: function () {},
-    playRevive: function () {}
+    playRevive: function () {},
+    playFirework: function () {}
   };
 
   var Engine = null;
@@ -57,8 +59,12 @@
   var state = null;
   var selectedSlot = null;
   var dragState = null;
+  var cachedGeo = null;
   var returnTimer = null;
   var dealTimer = null;
+  var impactTimer = null;
+  var comboFlashTimer = null;
+  var scorePopTimer = null;
   var isAnimatingClear = false;
   var isGameOverFlow = false;
   var gameOverTimer = null;
@@ -66,6 +72,21 @@
   var clearTimer = null;
   var reviveTimer = null;
   var lastQuestionId = null;
+
+  var fxCtx = null;
+  var fxState = {
+    particles: [],
+    rings: [],
+    beams: [],
+    rockets: [],
+    rafId: null,
+    lastTime: 0,
+    width: 0,
+    height: 0,
+    padX: 84,
+    padY: 84,
+    dpr: 1
+  };
 
   var currentQuiz = null; // { question, shuffledOrder, correctDisplayIdx, answered, isPractice }
 
@@ -284,6 +305,7 @@
     dom.boardContainer = document.getElementById('board-container');
     dom.gameBoard = document.getElementById('game-board');
     dom.fxLayer = document.getElementById('fx-layer');
+    dom.fxCanvas = document.getElementById('fx-canvas');
     dom.boardToast = document.getElementById('board-toast');
 
     dom.pieceTray = document.getElementById('piece-tray');
@@ -417,16 +439,38 @@
   }
 
   function updateScoreUI(immediate) {
+    var scoreChanged = !immediate && state.score > scoreTween.target;
     tweenNumber(scoreTween, dom.scoreValue, state.score, immediate);
     tweenNumber(bestTween, dom.bestValue, state.bestScore, immediate);
 
+    if (scoreChanged && dom.scoreValue) {
+      if (scorePopTimer) clearTimeout(scorePopTimer);
+      dom.scoreValue.classList.remove('is-score-pop');
+      void dom.scoreValue.offsetWidth;
+      dom.scoreValue.classList.add('is-score-pop');
+      scorePopTimer = setTimeout(function () {
+        scorePopTimer = null;
+        if (dom.scoreValue) dom.scoreValue.classList.remove('is-score-pop');
+      }, 240);
+    }
+
     if (dom.comboPill) {
       if (state.combo > 0) {
-        dom.comboPill.textContent = 'COMBO ×' + state.combo;
+        dom.comboPill.textContent = state.combo >= 3 ? ('COMBO ×' + state.combo + ' ★') : ('COMBO ×' + state.combo);
         dom.comboPill.classList.remove('is-hidden');
+        dom.comboPill.classList.toggle('is-hot', state.combo === 2);
+        dom.comboPill.classList.toggle('is-blazing', state.combo >= 3);
       } else {
         dom.comboPill.classList.add('is-hidden');
+        dom.comboPill.classList.remove('is-hot', 'is-blazing');
       }
+    }
+
+    if (dom.boardContainer) {
+      if (state.combo >= 4) dom.boardContainer.setAttribute('data-combo-tier', '3');
+      else if (state.combo >= 2) dom.boardContainer.setAttribute('data-combo-tier', '2');
+      else if (state.combo === 1) dom.boardContainer.setAttribute('data-combo-tier', '1');
+      else dom.boardContainer.removeAttribute('data-combo-tier');
     }
   }
 
@@ -624,65 +668,456 @@
     }
   }
 
-  // ---------- FX & Feedback ----------
+  // ---------- Geometry Cache & 120fps Canvas FX Engine ----------
 
-  function getBoardGeometry() {
+  function invalidateBoardGeometry() {
+    cachedGeo = null;
+  }
+
+  function getBoardGeometry(forceRefresh) {
+    if (cachedGeo && !forceRefresh) {
+      return cachedGeo;
+    }
     var boardRect = dom.gameBoard.getBoundingClientRect();
     var firstRect = cellEls[0][0].getBoundingClientRect();
     var secondRect = cellEls[0][1].getBoundingClientRect();
+    var layerRect = dom.fxLayer ? dom.fxLayer.getBoundingClientRect() : boardRect;
     var cellSize = firstRect.width;
     var pitch = secondRect.left - firstRect.left;
     var gap = Math.max(0, pitch - cellSize);
-    return {
+    cachedGeo = {
       boardRect: boardRect,
+      layerLeft: layerRect.left,
+      layerTop: layerRect.top,
+      layerWidth: layerRect.width,
+      layerHeight: layerRect.height,
       originLeft: firstRect.left,
       originTop: firstRect.top,
       cellSize: cellSize,
       gap: gap,
       pitch: pitch
     };
+    return cachedGeo;
+  }
+
+  function resizeFxCanvas() {
+    if (!dom.fxCanvas || !dom.fxLayer) return;
+    try {
+      if (!fxCtx && typeof dom.fxCanvas.getContext === 'function') {
+        fxCtx = dom.fxCanvas.getContext('2d');
+      }
+      if (!fxCtx) return;
+
+      var layerRect = dom.fxLayer.getBoundingClientRect();
+      var canvasRect = dom.fxCanvas.getBoundingClientRect();
+      var cw = canvasRect.width || (layerRect.width + 168);
+      var ch = canvasRect.height || (layerRect.height + 168);
+      var dpr = Math.min(2, (root.devicePixelRatio || 1));
+
+      fxState.padX = Math.max(0, layerRect.left - canvasRect.left) || 84;
+      fxState.padY = Math.max(0, layerRect.top - canvasRect.top) || 84;
+      fxState.width = cw;
+      fxState.height = ch;
+      fxState.dpr = dpr;
+
+      dom.fxCanvas.width = Math.max(1, Math.round(cw * dpr));
+      dom.fxCanvas.height = Math.max(1, Math.round(ch * dpr));
+    } catch (e) {
+      fxCtx = null;
+    }
+  }
+
+  function ensureFxLoop() {
+    if (!fxCtx || fxState.rafId) return;
+    if (typeof root.requestAnimationFrame !== 'function') return;
+    fxState.lastTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    fxState.rafId = root.requestAnimationFrame(stepFxFrame);
+  }
+
+  function clearFxCanvas() {
+    if (fxState.rafId && typeof root.cancelAnimationFrame === 'function') {
+      root.cancelAnimationFrame(fxState.rafId);
+      fxState.rafId = null;
+    }
+    fxState.particles.length = 0;
+    fxState.rings.length = 0;
+    fxState.beams.length = 0;
+    fxState.rockets.length = 0;
+    if (fxCtx && dom.fxCanvas) {
+      fxCtx.setTransform(1, 0, 0, 1, 0, 0);
+      fxCtx.clearRect(0, 0, dom.fxCanvas.width, dom.fxCanvas.height);
+    }
+  }
+
+  function drawFourPointStar(ctx, x, y, r, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    var inner = r * 0.3;
+    ctx.moveTo(0, -r);
+    ctx.lineTo(inner, -inner);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(inner, inner);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-inner, inner);
+    ctx.lineTo(-r, 0);
+    ctx.lineTo(-inner, -inner);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function explodeFireworkShell(x, y, baseColor) {
+    if (!fxCtx) return;
+    var count = 28;
+    var accent = baseColor || FIREWORK_PALETTE[Math.floor(Math.random() * FIREWORK_PALETTE.length)];
+    var gold = '#F4C86A';
+    var cream = '#FFF4DC';
+
+    spawnShockwave(x, y, 68 + Math.random() * 24, accent, 2.4);
+
+    for (var i = 0; i < count; i++) {
+      var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.16;
+      var ringLayer = i % 3 === 0 ? 0.58 : 1.0;
+      var speed = (130 + Math.random() * 145) * ringLayer;
+      var vx = Math.cos(angle) * speed;
+      var vy = Math.sin(angle) * speed - 18;
+      var col = (i % 4 === 0) ? gold : ((i % 5 === 0) ? cream : accent);
+      fxState.particles.push({
+        kind: i % 4 === 0 ? 'star' : 'spark',
+        x: x,
+        y: y,
+        px: x,
+        py: y,
+        vx: vx,
+        vy: vy,
+        gravity: 230,
+        drag: 0.945,
+        size: i % 4 === 0 ? (3.6 + Math.random() * 2.2) : (2.1 + Math.random() * 1.8),
+        color: col,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 8,
+        age: 0,
+        life: 0.58 + Math.random() * 0.28
+      });
+    }
+    ensureFxLoop();
+  }
+
+  function stepFxFrame(now) {
+    fxState.rafId = null;
+    if (!fxCtx || !dom.fxCanvas) return;
+
+    var dt = fxState.lastTime ? (now - fxState.lastTime) / 1000 : (1 / 60);
+    if (dt < 0.001) dt = 0.001;
+    else if (dt > 0.04) dt = 0.04;
+    fxState.lastTime = now;
+
+    var dpr = fxState.dpr || 1;
+    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fxCtx.clearRect(0, 0, fxState.width, fxState.height);
+    fxCtx.save();
+    fxCtx.translate(fxState.padX, fxState.padY);
+
+    var i;
+
+    // 1. Line-clear luminous sweep beams
+    for (i = fxState.beams.length - 1; i >= 0; i--) {
+      var b = fxState.beams[i];
+      b.age += dt;
+      var bt = b.age / b.life;
+      if (bt >= 1) {
+        fxState.beams.splice(i, 1);
+        continue;
+      }
+      var easeOut = 1 - Math.pow(1 - bt, 3);
+      var alpha = (1 - bt) * 0.72;
+      fxCtx.save();
+      fxCtx.globalAlpha = alpha;
+      var grad;
+      if (b.dir === 'row') {
+        var curW = b.len * easeOut;
+        grad = fxCtx.createLinearGradient(b.x, b.y, b.x + curW, b.y);
+        grad.addColorStop(0, 'rgba(244, 200, 106, 0.0)');
+        grad.addColorStop(0.55, b.color);
+        grad.addColorStop(1, 'rgba(255, 246, 224, 0.95)');
+        fxCtx.fillStyle = grad;
+        fxCtx.fillRect(b.x, b.y, curW, b.thick);
+      } else {
+        var curH = b.len * easeOut;
+        grad = fxCtx.createLinearGradient(b.x, b.y, b.x, b.y + curH);
+        grad.addColorStop(0, 'rgba(244, 200, 106, 0.0)');
+        grad.addColorStop(0.55, b.color);
+        grad.addColorStop(1, 'rgba(255, 246, 224, 0.95)');
+        fxCtx.fillStyle = grad;
+        fxCtx.fillRect(b.x, b.y, b.thick, curH);
+      }
+      fxCtx.restore();
+    }
+
+    // 2. Shockwave rings
+    for (i = fxState.rings.length - 1; i >= 0; i--) {
+      var r = fxState.rings[i];
+      r.age += dt;
+      var rt = r.age / r.life;
+      if (rt >= 1) {
+        fxState.rings.splice(i, 1);
+        continue;
+      }
+      var re = 1 - Math.pow(1 - rt, 3);
+      var rad = r.startR + (r.endR - r.startR) * re;
+      fxCtx.save();
+      fxCtx.globalAlpha = (1 - rt) * 0.78;
+      fxCtx.strokeStyle = r.color;
+      fxCtx.lineWidth = Math.max(0.8, r.width * (1 - rt * 0.75));
+      fxCtx.beginPath();
+      fxCtx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+      fxCtx.stroke();
+      fxCtx.restore();
+    }
+
+    // 3. Rising firework rockets
+    for (i = fxState.rockets.length - 1; i >= 0; i--) {
+      var rk = fxState.rockets[i];
+      if (rk.delay > 0) {
+        rk.delay -= dt;
+        continue;
+      }
+      rk.age += dt;
+      var kt = Math.min(1, rk.age / rk.life);
+      var ke = 1 - Math.pow(1 - kt, 2);
+      rk.px = rk.x;
+      rk.py = rk.y;
+      rk.x = rk.sx + (rk.tx - rk.sx) * ke;
+      rk.y = rk.sy + (rk.ty - rk.sy) * ke - Math.sin(kt * Math.PI) * 14;
+
+      fxCtx.save();
+      fxCtx.strokeStyle = '#F4C86A';
+      fxCtx.lineWidth = 2.4;
+      fxCtx.lineCap = 'round';
+      fxCtx.beginPath();
+      fxCtx.moveTo(rk.px, rk.py);
+      fxCtx.lineTo(rk.x, rk.y);
+      fxCtx.stroke();
+
+      fxCtx.fillStyle = '#FFF4DC';
+      fxCtx.beginPath();
+      fxCtx.arc(rk.x, rk.y, 2.5, 0, Math.PI * 2);
+      fxCtx.fill();
+      fxCtx.restore();
+
+      if (kt >= 1) {
+        fxState.rockets.splice(i, 1);
+        explodeFireworkShell(rk.tx, rk.ty, rk.color);
+        Sound.playFirework(rk.intensity || 1);
+      }
+    }
+
+    // 4. Particles (stoneware shards, firework comet sparks, twinkling stars)
+    var dragPow60 = Math.pow(0.94, dt * 60);
+    for (i = fxState.particles.length - 1; i >= 0; i--) {
+      var p = fxState.particles[i];
+      p.age += dt;
+      var pt = p.age / p.life;
+      if (pt >= 1) {
+        fxState.particles.splice(i, 1);
+        continue;
+      }
+
+      var damp = p.drag ? Math.pow(p.drag, dt * 60) : dragPow60;
+      p.px = p.x;
+      p.py = p.y;
+      p.vx *= damp;
+      p.vy = p.vy * damp + p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vrot * dt;
+
+      var pAlpha = pt < 0.12 ? (pt / 0.12) : Math.max(0, 1 - Math.pow((pt - 0.12) / 0.88, 1.35));
+      fxCtx.save();
+      fxCtx.globalAlpha = pAlpha;
+      fxCtx.fillStyle = p.color;
+
+      if (p.kind === 'spark') {
+        fxCtx.strokeStyle = p.color;
+        fxCtx.lineWidth = Math.max(1.2, p.size * (1 - pt * 0.45));
+        fxCtx.lineCap = 'round';
+        fxCtx.beginPath();
+        fxCtx.moveTo(p.px, p.py);
+        fxCtx.lineTo(p.x, p.y);
+        fxCtx.stroke();
+      } else if (p.kind === 'star') {
+        var starR = p.size * (0.75 + 0.35 * Math.sin(p.age * 24));
+        drawFourPointStar(fxCtx, p.x, p.y, starR, p.rot);
+      } else {
+        var curS = p.size * (1 - pt * 0.45);
+        fxCtx.translate(p.x, p.y);
+        fxCtx.rotate(p.rot);
+        fxCtx.fillRect(-curS / 2, -curS / 2, curS, curS);
+      }
+      fxCtx.restore();
+    }
+
+    fxCtx.restore();
+
+    if (
+      fxState.particles.length > 0 ||
+      fxState.rings.length > 0 ||
+      fxState.beams.length > 0 ||
+      fxState.rockets.length > 0
+    ) {
+      fxState.rafId = root.requestAnimationFrame(stepFxFrame);
+    }
+  }
+
+  function spawnShockwave(x, y, endRadius, colorHex, lineWidth) {
+    if (!fxCtx) return;
+    fxState.rings.push({
+      x: x,
+      y: y,
+      startR: 8,
+      endR: endRadius || 76,
+      color: colorHex || '#D47353',
+      width: lineWidth || 2.6,
+      age: 0,
+      life: 0.42
+    });
+    ensureFxLoop();
+  }
+
+  function spawnClearBeams(clearRows, clearCols, colorName, geo) {
+    if (!fxCtx || !geo) return;
+    var hex = TILE_HEX[colorName] || '#D47353';
+    var startX = geo.originLeft - geo.layerLeft;
+    var startY = geo.originTop - geo.layerTop;
+    var boardSpan = 8 * geo.cellSize + 7 * geo.gap;
+
+    for (var i = 0; i < clearRows.length; i++) {
+      var r = clearRows[i];
+      fxState.beams.push({
+        dir: 'row',
+        x: startX,
+        y: startY + r * geo.pitch,
+        len: boardSpan,
+        thick: geo.cellSize,
+        color: hex,
+        age: 0,
+        life: 0.28
+      });
+    }
+    for (var j = 0; j < clearCols.length; j++) {
+      var c = clearCols[j];
+      fxState.beams.push({
+        dir: 'col',
+        x: startX + c * geo.pitch,
+        y: startY,
+        len: boardSpan,
+        thick: geo.cellSize,
+        color: hex,
+        age: 0,
+        life: 0.28
+      });
+    }
+    ensureFxLoop();
   }
 
   function spawnCeramicParticles(cells, isRevive) {
-    if (!dom.fxLayer || !cells || cells.length === 0) return;
-    var layerRect = dom.fxLayer.getBoundingClientRect();
-    var maxCells = Math.min(cells.length, 24);
-    var perCell = cells.length > 14 ? 2 : 3;
+    if (!fxCtx || !cells || cells.length === 0) return;
+    var geo = getBoardGeometry();
+    var baseX = geo.originLeft - geo.layerLeft + geo.cellSize / 2;
+    var baseY = geo.originTop - geo.layerTop + geo.cellSize / 2;
+    var maxCells = Math.min(cells.length, 32);
+    var perCell = cells.length > 16 ? 2 : 3;
 
     for (var i = 0; i < maxCells; i++) {
       var item = cells[i];
-      var cellEl = cellEls[item.row] && cellEls[item.row][item.col];
-      if (!cellEl) continue;
-
-      var rect = cellEl.getBoundingClientRect();
-      var cx = rect.left - layerRect.left + rect.width / 2;
-      var cy = rect.top - layerRect.top + rect.height / 2;
-      var colorName = isRevive ? 'terracotta' : (item.color || 'terracotta');
+      var cx = baseX + item.col * geo.pitch;
+      var cy = baseY + item.row * geo.pitch;
+      var hex = isRevive ? '#D47353' : (TILE_HEX[item.color] || '#D47353');
 
       for (var p = 0; p < perCell; p++) {
-        var dot = document.createElement('span');
-        dot.className = 'fx-particle tile-' + colorName;
         var angle = (Math.PI * 2 * (p + Math.random())) / perCell;
-        var dist = 16 + Math.random() * 28;
-        var dx = Math.cos(angle) * dist;
-        var dy = Math.sin(angle) * dist - 6;
-        var size = (5.5 + Math.random() * 4).toFixed(1) + 'px';
-        var rot = Math.round((Math.random() - 0.5) * 180) + 'deg';
-
-        dot.style.left = cx + 'px';
-        dot.style.top = cy + 'px';
-        dot.style.setProperty('--p-size', size);
-        dot.style.setProperty('--dx', dx.toFixed(1) + 'px');
-        dot.style.setProperty('--dy', dy.toFixed(1) + 'px');
-        dot.style.setProperty('--rot', rot);
-
-        dom.fxLayer.appendChild(dot);
-        (function (node) {
-          setTimeout(function () {
-            if (node.parentNode) node.parentNode.removeChild(node);
-          }, 560);
-        })(dot);
+        var speed = 75 + Math.random() * 115;
+        fxState.particles.push({
+          kind: p === 0 && isRevive ? 'star' : 'shard',
+          x: cx,
+          y: cy,
+          px: cx,
+          py: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 35,
+          gravity: 260,
+          drag: 0.93,
+          size: 4.5 + Math.random() * 3.8,
+          color: (p === 2 && isRevive) ? '#F4C86A' : hex,
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 12,
+          age: 0,
+          life: 0.38 + Math.random() * 0.18
+        });
       }
+    }
+    ensureFxLoop();
+  }
+
+  function spawnFireworks(originX, originY, shellCount, intensity) {
+    if (!fxCtx) return;
+    var geo = getBoardGeometry();
+    var w = geo.layerWidth || 380;
+    var h = geo.layerHeight || 380;
+    var count = Math.max(1, Math.min(5, shellCount || 2));
+
+    // Immediate celebratory burst near center
+    explodeFireworkShell(originX, originY, FIREWORK_PALETTE[0]);
+    Sound.playFirework(intensity || 1);
+
+    // Launch staggered high sky shells across upper half & halo of board
+    for (var s = 0; s < count - 1; s++) {
+      var spread = count > 2 ? ((s / (count - 2)) - 0.5) * 0.72 : (s === 0 ? -0.26 : 0.26);
+      var tx = w * (0.5 + spread) + (Math.random() - 0.5) * 24;
+      var ty = h * (0.04 + Math.random() * 0.28) - 18;
+      var color = FIREWORK_PALETTE[(s + 1) % FIREWORK_PALETTE.length];
+      fxState.rockets.push({
+        sx: originX,
+        sy: originY,
+        x: originX,
+        y: originY,
+        px: originX,
+        py: originY,
+        tx: tx,
+        ty: ty,
+        color: color,
+        delay: 0.05 + s * 0.085,
+        age: 0,
+        life: 0.16 + Math.random() * 0.06,
+        intensity: intensity || 1
+      });
+    }
+    ensureFxLoop();
+  }
+
+  function triggerBoardComboImpact(withFlash, withBump) {
+    if (!dom.boardContainer) return;
+    if (withBump) {
+      if (impactTimer) clearTimeout(impactTimer);
+      dom.boardContainer.classList.remove('is-impact-bump');
+      void dom.boardContainer.offsetWidth;
+      dom.boardContainer.classList.add('is-impact-bump');
+      impactTimer = setTimeout(function () {
+        impactTimer = null;
+        if (dom.boardContainer) dom.boardContainer.classList.remove('is-impact-bump');
+      }, 260);
+    }
+    if (withFlash) {
+      if (comboFlashTimer) clearTimeout(comboFlashTimer);
+      dom.boardContainer.classList.remove('is-combo-flash');
+      void dom.boardContainer.offsetWidth;
+      dom.boardContainer.classList.add('is-combo-flash');
+      comboFlashTimer = setTimeout(function () {
+        comboFlashTimer = null;
+        if (dom.boardContainer) dom.boardContainer.classList.remove('is-combo-flash');
+      }, 540);
     }
   }
 
@@ -704,11 +1139,10 @@
   }
 
   function getCellCenterRelative(row, col) {
-    var layerRect = dom.fxLayer.getBoundingClientRect();
-    var rect = cellEls[row][col].getBoundingClientRect();
+    var geo = getBoardGeometry();
     return {
-      x: rect.left - layerRect.left + rect.width / 2,
-      y: rect.top - layerRect.top + rect.height / 2
+      x: (geo.originLeft - geo.layerLeft) + col * geo.pitch + geo.cellSize / 2,
+      y: (geo.originTop - geo.layerTop) + row * geo.pitch + geo.cellSize / 2
     };
   }
 
@@ -1011,7 +1445,7 @@
       // Ignore synthetic events without active pointerId
     }
 
-    var geo = getBoardGeometry();
+    var geo = getBoardGeometry(true);
     var touchLift = e.pointerType === 'touch'
       ? Math.round(Math.min(92, Math.max(74, geo.cellSize * 2.05)))
       : 0;
@@ -1062,7 +1496,7 @@
         renderTray();
       }
 
-      dragState.geo = getBoardGeometry();
+      dragState.geo = getBoardGeometry(false);
       var size = buildDragGhost(dragState.piece, dragState.geo);
       dragState.ghostWidth = size.width;
       dragState.ghostHeight = size.height;
@@ -1266,29 +1700,44 @@
         Sound.playAllClear();
       }
 
+      var geo = getBoardGeometry();
+
       // Staggered wave clear animation
       for (var k = 0; k < res.clearedCells.length; k++) {
         var cc = res.clearedCells[k];
         var clearEl = cellEls[cc.row][cc.col];
         clearEl.classList.add('is-filled', 'tile-' + (cc.color || piece.color), 'is-clearing');
-        clearEl.style.setProperty('--clear-delay', (k * 20) + 'ms');
+        clearEl.style.setProperty('--clear-delay', (k * 16) + 'ms');
       }
 
+      spawnClearBeams(res.clearRows, res.clearCols, piece.color, geo);
       spawnCeramicParticles(res.clearedCells, false);
+      spawnShockwave(center.x, center.y, res.lineCount >= 2 ? 115 : 74, TILE_HEX[piece.color] || '#D47353', 2.8);
+
+      var isComboClear = res.nextCombo >= 2;
+      var isMajorClear = res.lineCount >= 2 || res.allClear;
+      triggerBoardComboImpact(isComboClear || isMajorClear, isComboClear || isMajorClear);
+
+      if (res.allClear) {
+        spawnFireworks(geo.layerWidth / 2, geo.layerHeight * 0.48, 5, 4);
+      } else if (isMajorClear || isComboClear) {
+        var shells = Math.min(4, Math.max(res.lineCount, res.nextCombo));
+        spawnFireworks(center.x, center.y, shells, Math.min(4, shells));
+      }
 
       // Callouts
       spawnCallout('+' + res.totalPoints, center.x, center.y - 10, 'points');
 
       if (res.allClear) {
-        var layerRect = dom.fxLayer.getBoundingClientRect();
-        spawnCallout('PERFECT CLEAR! +300', layerRect.width / 2, layerRect.height * 0.44, 'perfect');
+        spawnCallout('PERFECT CLEAR! +300', geo.layerWidth / 2, geo.layerHeight * 0.44, 'perfect');
       } else if (res.lineCount >= 2) {
         var label = res.lineCount === 2 ? 'DOUBLE CLEAR!' : (res.lineCount === 3 ? 'TRIPLE CLEAR!' : 'MULTI CLEAR!');
         spawnCallout(label, center.x, Math.max(36, center.y - 40), 'multi');
       }
 
       if (res.nextCombo >= 2) {
-        spawnCallout('COMBO ×' + res.nextCombo, center.x, Math.max(24, center.y - (res.lineCount >= 2 ? 68 : 40)), 'combo');
+        var comboText = res.nextCombo >= 3 ? ('COMBO ×' + res.nextCombo + ' ★') : ('COMBO ×' + res.nextCombo);
+        spawnCallout(comboText, center.x, Math.max(24, center.y - (res.lineCount >= 2 ? 68 : 40)), 'combo');
       }
 
       // Render tray now (with consumed slot cleared); refill after wave settles
@@ -1300,7 +1749,7 @@
         isAnimatingClear = false;
         renderBoard();
         finishPostMove(needsRefill);
-      }, 340);
+      }, 310);
     } else {
       finishPostMove(needsRefill);
     }
@@ -1640,8 +2089,13 @@
     }
 
     spawnCeramicParticles(rev.clearedCells, true);
-    var layerRect = dom.fxLayer.getBoundingClientRect();
-    spawnCallout('REVIVE BLAST!', layerRect.width / 2, layerRect.height * 0.46, 'perfect');
+    var geoRev = getBoardGeometry(true);
+    var rx = (geoRev.layerWidth || 380) / 2;
+    var ry = (geoRev.layerHeight || 380) * 0.46;
+    spawnShockwave(rx, ry, 140, '#D47353', 3.4);
+    spawnFireworks(rx, ry, 4, 3);
+    triggerBoardComboImpact(true, true);
+    spawnCallout('REVIVE BLAST!', rx, ry, 'perfect');
 
     state.board = rev.board;
     state.revivesUsed = (state.revivesUsed || 0) + 1;
@@ -1884,6 +2338,7 @@
     if (dealTimer) { clearTimeout(dealTimer); dealTimer = null; }
 
     cleanupDragUI(true);
+    clearFxCanvas();
     hideBoardToast();
 
     isAnimatingClear = false;
@@ -1892,7 +2347,10 @@
     currentQuiz = null;
 
     if (dom.quizModal) dom.quizModal.hidden = true;
-    if (dom.boardContainer) dom.boardContainer.classList.remove('is-gameover-shake');
+    if (dom.boardContainer) {
+      dom.boardContainer.classList.remove('is-gameover-shake', 'is-combo-flash', 'is-impact-bump');
+      dom.boardContainer.removeAttribute('data-combo-tier');
+    }
 
     state = createFreshState(true);
     renderBoard();
@@ -1906,6 +2364,14 @@
   // ---------- Event Binding ----------
 
   function bindEvents() {
+    // Resize / orientation change: invalidate cached geometry and resize FX canvas
+    if (root && typeof root.addEventListener === 'function') {
+      root.addEventListener('resize', function () {
+        invalidateBoardGeometry();
+        resizeFxCanvas();
+      }, { passive: true });
+    }
+
     // Tray slot pointer events (unified touch + mouse + pen)
     for (var i = 0; i < dom.traySlots.length; i++) {
       (function (slotIdx) {
@@ -2155,6 +2621,8 @@
 
     cacheDOM();
     initBoardDOM();
+    resizeFxCanvas();
+    invalidateBoardGeometry();
 
     state = loadState();
     applyTheme(state.theme);

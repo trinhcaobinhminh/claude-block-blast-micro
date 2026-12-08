@@ -25,13 +25,18 @@
 
   /* Elevation & Overlay Tokens */
   --scrim: rgba(31, 30, 29, 0.54);
-  --shadow-card: 0 1px 2px rgba(31, 30, 29, 0.04), 0 8px 24px rgba(31, 30, 29, 0.06);
+  --shadow-card: 0 1px 2px rgba(31, 30, 29, 0.05), 0 6px 18px rgba(31, 30, 29, 0.05);
   --shadow-modal: 0 20px 56px rgba(31, 30, 29, 0.22), 0 2px 8px rgba(31, 30, 29, 0.08);
-  --shadow-board-inset: inset 0 2px 6px rgba(31, 30, 29, 0.07), inset 0 0 0 1px rgba(31, 30, 29, 0.03);
-  --shadow-cell-inset: inset 0 1px 2px rgba(31, 30, 29, 0.06);
-  --shadow-tile: 0 1px 2px rgba(31, 30, 29, 0.16);
-  --shadow-ghost: drop-shadow(0 14px 24px rgba(31, 30, 29, 0.22));
-  --toast-bg: rgba(255, 255, 255, 0.94);
+  --shadow-board-inset:
+    0 2px 6px rgba(31, 30, 29, 0.05),
+    inset 0 2px 6px rgba(31, 30, 29, 0.08),
+    inset 0 1px 0 rgba(255, 252, 245, 0.45);
+  --shadow-cell-inset:
+    inset 0 1.5px 2.5px rgba(31, 30, 29, 0.085),
+    inset 0 -1px 0 rgba(255, 252, 245, 0.48);
+  --shadow-tile: 0 2px 4px -1px rgba(31, 30, 29, 0.18), 0 1px 1px rgba(31, 30, 29, 0.11);
+  --shadow-ghost-tile: 0 10px 18px rgba(31, 30, 29, 0.22), 0 2px 5px rgba(31, 30, 29, 0.12);
+  --toast-bg: rgba(255, 255, 255, 0.95);
 
   /* Typography */
   --font-serif: 'Lora', Georgia, 'Times New Roman', serif;
@@ -41,47 +46,47 @@
   /* Sizing & Radii */
   --radius-sm: 6px;
   --radius-md: 11px;
-  --radius-lg: 16px;
+  --radius-lg: 18px;
   --radius-xl: 20px;
   --board-size: min(424px, calc(100vw - 44px), 48vh);
   --board-gap: 5px;
   --mini-tile-size: 17px;
 
-  /* 7 Tactile Ceramic Tile Palette Tokens */
-  --tile-terracotta: #D97757;
-  --tile-terracotta-top: #E8967A;
-  --tile-terracotta-bottom: #B45638;
-  --tile-terracotta-rgb: 217, 119, 87;
+  /* 7 Matte Mineral Stoneware Tile Palette Tokens */
+  --tile-terracotta: #D47353;
+  --tile-terracotta-top: #E39276;
+  --tile-terracotta-bottom: #A84E32;
+  --tile-terracotta-rgb: 212, 115, 83;
 
-  --tile-ochre: #CFA046;
-  --tile-ochre-top: #E1B96C;
-  --tile-ochre-bottom: #A57A28;
-  --tile-ochre-rgb: 207, 160, 70;
+  --tile-ochre: #C89941;
+  --tile-ochre-top: #DCB566;
+  --tile-ochre-bottom: #986F22;
+  --tile-ochre-rgb: 200, 153, 65;
 
-  --tile-sage: #648C6E;
-  --tile-sage-top: #83AA8D;
-  --tile-sage-bottom: #476A50;
-  --tile-sage-rgb: 100, 140, 110;
+  --tile-sage: #5E8768;
+  --tile-sage-top: #7CA385;
+  --tile-sage-bottom: #3F6348;
+  --tile-sage-rgb: 94, 135, 104;
 
-  --tile-slate: #5C7D99;
-  --tile-slate-top: #7B9BB5;
-  --tile-slate-bottom: #405E78;
-  --tile-slate-rgb: 92, 125, 153;
+  --tile-slate: #567792;
+  --tile-slate-top: #7595AF;
+  --tile-slate-bottom: #39556E;
+  --tile-slate-rgb: 86, 119, 146;
 
-  --tile-fig: #8C6880;
-  --tile-fig-top: #A9869E;
-  --tile-fig-bottom: #6A495F;
-  --tile-fig-rgb: 140, 104, 128;
+  --tile-fig: #86637A;
+  --tile-fig-top: #A38097;
+  --tile-fig-bottom: #634358;
+  --tile-fig-rgb: 134, 99, 122;
 
-  --tile-sienna: #BA6346;
-  --tile-sienna-top: #D18065;
-  --tile-sienna-bottom: #8F452D;
-  --tile-sienna-rgb: 186, 99, 70;
+  --tile-sienna: #B45E42;
+  --tile-sienna-top: #CA7B61;
+  --tile-sienna-bottom: #863F28;
+  --tile-sienna-rgb: 180, 94, 66;
 
-  --tile-teal: #4E8082;
-  --tile-teal-top: #6D9E9F;
-  --tile-teal-bottom: #366062;
-  --tile-teal-rgb: 78, 128, 130;
+  --tile-teal: #497A7C;
+  --tile-teal-top: #679799;
+  --tile-teal-bottom: #30595B;
+  --tile-teal-rgb: 73, 122, 124;
 }
 
 /* Dark Mode — Claude Warm Charcoal */
@@ -90,8 +95,8 @@ html[data-theme="dark"],
   --bg-canvas: #1F1E1C;
   --bg-surface: #2A2926;
   --bg-subtle: #242320;
-  --bg-board-well: #191816;
-  --bg-cell-empty: #262522;
+  --bg-board-well: #181715;
+  --bg-cell-empty: #23221F;
   --border-subtle: #3A3834;
   --border-strong: #4C4943;
   --text-primary: #F0EEE6;
@@ -108,11 +113,16 @@ html[data-theme="dark"],
   --scrim: rgba(10, 10, 9, 0.72);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 26px rgba(0, 0, 0, 0.28);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
-  --shadow-board-inset: inset 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
-  --shadow-cell-inset: inset 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-tile: 0 2px 4px rgba(0, 0, 0, 0.32);
-  --shadow-ghost: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.48));
-  --toast-bg: rgba(42, 41, 38, 0.95);
+  --shadow-board-inset:
+    0 6px 18px rgba(0, 0, 0, 0.28),
+    inset 0 2px 7px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-cell-inset:
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.035);
+  --shadow-tile: 0 2px 5px rgba(0, 0, 0, 0.34);
+  --shadow-ghost-tile: 0 12px 24px rgba(0, 0, 0, 0.48), 0 3px 6px rgba(0, 0, 0, 0.28);
+  --toast-bg: rgba(42, 41, 38, 0.96);
 }
 
 /* ==========================================================================
@@ -458,16 +468,33 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 .combo-pill {
   display: inline-flex;
   align-items: center;
-  padding: 4px 9px;
+  gap: 4px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: var(--accent-soft);
+  border: 1px solid rgba(217, 119, 87, 0.28);
   color: var(--accent);
   font-family: var(--font-mono);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
-  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.combo-pill.is-hot {
+  background: var(--accent);
+  border-color: transparent;
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(212, 115, 83, 0.28);
+}
+
+.combo-pill.is-blazing {
+  background: linear-gradient(135deg, #D47353 0%, #CFA046 100%);
+  border-color: transparent;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(207, 160, 70, 0.34);
+  animation: combo-pill-pop 320ms cubic-bezier(0.22, 1.3, 0.36, 1);
 }
 
 .combo-pill.is-hidden {
@@ -476,6 +503,10 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   pointer-events: none;
   position: absolute;
   visibility: hidden;
+}
+
+.metric-value.is-score-pop {
+  animation: score-bump 220ms cubic-bezier(0.22, 1.25, 0.36, 1);
 }
 
 .accuracy-btn {
@@ -510,7 +541,7 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 }
 
 /* ==========================================================================
-   8x8 Ceramic Board
+   8x8 Matte Stoneware Board
    ========================================================================== */
 
 .board-shell {
@@ -521,11 +552,48 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 
 .board-container {
   position: relative;
-  padding: 10px;
+  padding: 12px;
   border-radius: var(--radius-lg);
-  background: var(--bg-board-well);
-  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, var(--bg-board-well) 0%, rgba(226, 221, 208, 0.92) 100%);
+  border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-board-inset);
+  contain: layout style;
+  will-change: transform;
+}
+
+html[data-theme="dark"] .board-container,
+[data-theme="dark"] .board-container {
+  background: linear-gradient(180deg, #1A1917 0%, #151412 100%);
+  border-color: #35332F;
+}
+
+/* Subtle Editorial Combo Aura around Board Frame */
+.board-container[data-combo-tier="1"] {
+  border-color: rgba(212, 115, 83, 0.45);
+}
+
+.board-container[data-combo-tier="2"] {
+  border-color: rgba(212, 115, 83, 0.72);
+  box-shadow: var(--shadow-board-inset), 0 0 0 3px rgba(212, 115, 83, 0.14);
+}
+
+.board-container[data-combo-tier="3"] {
+  border-color: rgba(207, 160, 70, 0.85);
+  box-shadow: var(--shadow-board-inset), 0 0 0 4px rgba(207, 160, 70, 0.18);
+}
+
+.board-container.is-combo-flash::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: calc(var(--radius-lg) + 4px);
+  border: 2px solid var(--accent);
+  pointer-events: none;
+  animation: combo-ring-flash 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.board-container.is-impact-bump {
+  animation: board-impact-bump 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .game-board {
@@ -538,18 +606,19 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  contain: layout style;
 }
 
+/* Zero box-shadow/filter transitions on empty cells so hover drag stays 120fps */
 .board-cell {
   position: relative;
-  border-radius: 7px;
+  border-radius: 7.5px;
   background: var(--bg-cell-empty);
   box-shadow: var(--shadow-cell-inset);
-  transition: background-color 110ms ease, transform 120ms ease, box-shadow 120ms ease;
 }
 
 /* ==========================================================================
-   7 Tactile Ceramic Tile Colors (Board Cells, Mini Tray Tiles, Drag Ghost)
+   7 Matte Stoneware Tile Colors (Board Cells, Mini Tray Tiles, Drag Ghost)
    ========================================================================== */
 
 .tile-terracotta {
@@ -594,23 +663,30 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   --t-bot: var(--tile-teal-bottom);
 }
 
+/* Matte mineral stoneware finish (soft radial warmth, crisp chamfer, zero plastic gloss) */
 .board-cell.is-filled,
 .mini-tile[class*="tile-"],
 .drag-cell[class*="tile-"],
 .ghost-cell[class*="tile-"] {
   background-color: var(--t-bg, var(--accent));
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0) 48%, rgba(0, 0, 0, 0.06) 100%);
+  background-image: radial-gradient(
+    125% 115% at 28% 20%,
+    rgba(255, 250, 242, 0.16) 0%,
+    rgba(255, 250, 242, 0.0) 56%,
+    rgba(20, 18, 16, 0.09) 100%
+  );
   box-shadow:
-    inset 0 2px 0 var(--t-top, rgba(255, 255, 255, 0.25)),
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 -3px 0 var(--t-bot, rgba(0, 0, 0, 0.22)),
+    inset 0 1px 0 rgba(255, 250, 242, 0.24),
+    inset 0 0 0 1px rgba(31, 30, 29, 0.08),
+    inset 0 -2px 0 var(--t-bot, rgba(0, 0, 0, 0.16)),
     var(--shadow-tile);
 }
 
-/* Placement Ghost Previews (All 7 Colors) */
+/* Placement Ghost Previews (All 7 Colors, GPU-friendly static shadow) */
 .board-cell.is-preview {
-  box-shadow: inset 0 0 0 2px rgba(var(--p-rgb, 217, 119, 87), 0.72);
-  background-color: rgba(var(--p-rgb, 217, 119, 87), 0.34);
+  box-shadow: inset 0 0 0 2px rgba(var(--p-rgb, 212, 115, 83), 0.78);
+  background-color: rgba(var(--p-rgb, 212, 115, 83), 0.34);
+  background-image: none;
 }
 
 .board-cell.preview-terracotta { --p-rgb: var(--tile-terracotta-rgb); }
@@ -621,9 +697,8 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 .board-cell.preview-sienna     { --p-rgb: var(--tile-sienna-rgb); }
 .board-cell.preview-teal       { --p-rgb: var(--tile-teal-rgb); }
 
-/* Telegraph: Row / Column Ready to Clear */
+/* Telegraph: Row / Column Ready to Clear (pure opacity pulse — zero paint filter!) */
 .board-cell.is-will-clear {
-  animation: will-clear-pulse 760ms ease-in-out infinite alternate;
   z-index: 2;
 }
 
@@ -632,26 +707,31 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid rgba(255, 250, 240, 0.84);
-  background: rgba(255, 248, 232, 0.18);
+  border: 2px solid rgba(255, 248, 232, 0.92);
+  background: rgba(255, 246, 224, 0.26);
   pointer-events: none;
+  will-change: opacity;
+  animation: will-clear-opacity 480ms ease-in-out infinite alternate;
 }
 
-/* Just Placed Elastic Ceramic Thock */
+/* Just Placed Elastic Ceramic Thock (transform-only GPU animation) */
 .board-cell.is-just-placed {
-  animation: tile-place-pop 220ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+  will-change: transform;
+  animation: tile-place-pop 200ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
 }
 
-/* Staggered Line Clear Wave */
+/* Staggered Line Clear Wave (transform + opacity only — zero filter!) */
 .board-cell.is-clearing {
-  animation: tile-clear-wave 320ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  will-change: transform, opacity;
+  animation: tile-clear-wave 290ms cubic-bezier(0.4, 0, 0.2, 1) both;
   animation-delay: var(--clear-delay, 0ms);
   z-index: 3;
 }
 
 /* Revive Blast Animation */
 .board-cell.is-revive-blast {
-  animation: tile-revive-blast 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  animation: tile-revive-blast 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: var(--clear-delay, 0ms);
   z-index: 3;
 }
@@ -661,7 +741,7 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   animation: board-shake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-/* FX Layer (Particles & Floating Score/Combo Callouts) */
+/* FX Layer (120fps Hardware-Accelerated Canvas Fireworks + Typography Callouts) */
 .fx-layer {
   position: absolute;
   inset: 0;
@@ -670,35 +750,34 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   z-index: 12;
 }
 
-.fx-particle {
+.fx-canvas {
   position: absolute;
-  width: var(--p-size, 8px);
-  height: var(--p-size, 8px);
-  border-radius: 2.5px;
-  background-color: var(--t-bg, var(--accent));
-  box-shadow: inset 0 1px 0 var(--t-top, rgba(255, 255, 255, 0.35));
+  left: -84px;
+  top: -84px;
+  width: calc(100% + 168px);
+  height: calc(100% + 168px);
   pointer-events: none;
-  will-change: transform, opacity;
-  animation: fx-particle-burst var(--p-dur, 480ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  z-index: 1;
 }
 
 .fx-callout {
   position: absolute;
-  transform: translate(-50%, -50%);
-  padding: 4px 10px;
+  z-index: 4;
+  transform: translate3d(-50%, -50%, 0);
+  padding: 5px 12px;
   border-radius: 999px;
   background: var(--toast-bg);
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 6px 18px rgba(31, 30, 29, 0.14);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 6px 18px rgba(31, 30, 29, 0.15);
   font-family: var(--font-mono);
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--accent);
   white-space: nowrap;
   pointer-events: none;
   will-change: transform, opacity;
-  animation: fx-callout-rise 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: fx-callout-rise 860ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .fx-callout.is-major,
@@ -708,17 +787,24 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 .fx-callout-clear,
 .fx-callout-perfect {
   font-family: var(--font-serif);
-  font-size: 0.98rem;
+  font-size: 1.02rem;
   font-weight: 700;
   background: var(--accent);
   color: #FFFFFF;
-  border-color: transparent;
+  border-color: rgba(255, 250, 240, 0.3);
 }
 
+.fx-callout.is-combo {
+  background: linear-gradient(135deg, #D47353 0%, #C89941 100%);
+  box-shadow: 0 8px 22px rgba(200, 153, 65, 0.32);
+}
+
+.fx-callout.is-all-clear,
 .fx-callout-perfect {
-  padding: 5px 14px;
-  font-size: 1.04rem;
-  box-shadow: 0 8px 24px rgba(217, 119, 87, 0.34);
+  padding: 6px 16px;
+  font-size: 1.08rem;
+  background: linear-gradient(135deg, #C89941 0%, #D47353 100%);
+  box-shadow: 0 10px 26px rgba(212, 115, 83, 0.36);
 }
 
 /* Board Toast Overlay */
@@ -862,7 +948,7 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 .mini-tile {
   width: var(--tile-size, var(--mini-tile-size));
   height: var(--tile-size, var(--mini-tile-size));
-  border-radius: 4px;
+  border-radius: 4.5px;
 }
 
 .mini-tile.is-empty,
@@ -873,9 +959,10 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 
 .mini-tile[class*="tile-"] {
   box-shadow:
-    inset 0 1.5px 0 var(--t-top, rgba(255, 255, 255, 0.25)),
-    inset 0 -2px 0 var(--t-bot, rgba(0, 0, 0, 0.22)),
-    0 1px 1.5px rgba(31, 30, 29, 0.14);
+    inset 0 1px 0 rgba(255, 250, 242, 0.24),
+    inset 0 0 0 1px rgba(31, 30, 29, 0.08),
+    inset 0 -1.5px 0 var(--t-bot, rgba(0, 0, 0, 0.16)),
+    0 1px 2px rgba(31, 30, 29, 0.14);
 }
 
 .stage-hint {
@@ -885,7 +972,7 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   line-height: 1.4;
 }
 
-/* Floating Drag Ghost */
+/* Floating Drag Ghost (pure GPU translate3d + scale, zero filter repaint!) */
 .drag-ghost {
   position: fixed;
   left: 0;
@@ -894,7 +981,9 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   pointer-events: none;
   z-index: 60;
   will-change: transform, opacity;
-  filter: var(--shadow-ghost);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  contain: layout style;
 }
 
 .drag-ghost.is-returning {
@@ -911,11 +1000,12 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 .drag-ghost .ghost-cell {
   width: 100%;
   height: 100%;
-  border-radius: 7px;
+  border-radius: 7.5px;
   box-shadow:
-    inset 0 2px 0 var(--t-top, rgba(255, 255, 255, 0.28)),
-    inset 0 -3px 0 var(--t-bot, rgba(0, 0, 0, 0.22)),
-    var(--shadow-tile);
+    inset 0 1px 0 rgba(255, 250, 242, 0.26),
+    inset 0 0 0 1px rgba(31, 30, 29, 0.1),
+    inset 0 -2px 0 var(--t-bot, rgba(0, 0, 0, 0.18)),
+    var(--shadow-ghost-tile);
 }
 
 /* ==========================================================================
@@ -1789,39 +1879,36 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 
 @keyframes tile-place-pop {
   0% {
-    transform: scale(0.84);
+    transform: scale(0.86);
   }
-  55% {
-    transform: scale(1.045);
+  58% {
+    transform: scale(1.04);
   }
   100% {
     transform: scale(1);
   }
 }
 
-@keyframes will-clear-pulse {
+@keyframes will-clear-opacity {
   0% {
-    filter: brightness(1.04);
+    opacity: 0.48;
   }
   100% {
-    filter: brightness(1.18);
+    opacity: 1;
   }
 }
 
 @keyframes tile-clear-wave {
   0% {
     transform: scale(1);
-    filter: brightness(1);
     opacity: 1;
   }
-  38% {
+  34% {
     transform: scale(1.08);
-    filter: brightness(1.26);
     opacity: 1;
   }
   100% {
-    transform: scale(0.32);
-    filter: brightness(1.15);
+    transform: scale(0.26);
     opacity: 0;
   }
 }
@@ -1829,19 +1916,47 @@ html[data-theme="dark"] #btn-theme .icon-moon,
 @keyframes tile-revive-blast {
   0% {
     transform: scale(1);
-    filter: brightness(1);
     opacity: 1;
   }
-  35% {
+  32% {
     transform: scale(1.12);
     background-color: var(--accent);
-    filter: brightness(1.3);
     opacity: 1;
   }
   100% {
-    transform: scale(0.2);
+    transform: scale(0.18);
     opacity: 0;
   }
+}
+
+@keyframes combo-ring-flash {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.99);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.025);
+  }
+}
+
+@keyframes board-impact-bump {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  30% { transform: translate3d(0, 2px, 0) scale(0.995); }
+  65% { transform: translate3d(0, -1px, 0) scale(1.003); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes combo-pill-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes score-bump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.1); color: var(--accent); }
+  100% { transform: scale(1); }
 }
 
 @keyframes board-shake {
@@ -1853,32 +1968,21 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   88% { transform: translateX(-1.5px); }
 }
 
-@keyframes fx-particle-burst {
-  0% {
-    transform: translate(-50%, -50%) translate(0, 0) scale(1) rotate(0deg);
-    opacity: 1;
-  }
-  100% {
-    transform: translate(-50%, -50%) translate(var(--dx, var(--tx, 0px)), var(--dy, var(--ty, -26px))) scale(0.25) rotate(var(--rot, 90deg));
-    opacity: 0;
-  }
-}
-
 @keyframes fx-callout-rise {
   0% {
-    transform: translate(-50%, -35%) scale(0.86);
+    transform: translate3d(-50%, -30%, 0) scale(0.78);
     opacity: 0;
   }
   20% {
-    transform: translate(-50%, -58%) scale(1.04);
+    transform: translate3d(-50%, -60%, 0) scale(1.08);
     opacity: 1;
   }
   75% {
-    transform: translate(-50%, -88%) scale(1);
+    transform: translate3d(-50%, -94%, 0) scale(1);
     opacity: 1;
   }
   100% {
-    transform: translate(-50%, -115%) scale(0.96);
+    transform: translate3d(-50%, -122%, 0) scale(0.96);
     opacity: 0;
   }
 }
@@ -2038,16 +2142,23 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   }
 
   .board-container {
-    padding: 8px;
-    border-radius: 14px;
+    padding: 9px;
+    border-radius: 15px;
   }
 
   .fx-layer {
     inset: 0;
   }
 
+  .fx-canvas {
+    left: -48px;
+    top: -48px;
+    width: calc(100% + 96px);
+    height: calc(100% + 96px);
+  }
+
   .board-cell {
-    border-radius: 5.5px;
+    border-radius: 6px;
   }
 
   .piece-tray {

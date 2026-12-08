@@ -586,6 +586,46 @@
     }
   }
 
+  // Sparkling celebratory firework burst (soft pop + airy sparkle shimmer)
+  function playFirework(intensity) {
+    var ctx = getContext();
+    if (!ctx) return;
+    var level = Math.max(1, Math.min(4, Number(intensity) || 1));
+    var now = ctx.currentTime + 0.004;
+
+    // Soft distant mortar pop
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.14,
+      attack: 0.004,
+      gain: 0.18,
+      type: 'triangle',
+      freqStart: 220,
+      freqEnd: 92,
+      filterFreq: 1200
+    });
+
+    // Shimmering high firework crackle sparks
+    var sparkles = [1046.5, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32];
+    var count = Math.min(6, 2 + level);
+    for (var i = 0; i < count; i++) {
+      var f = sparkles[i % sparkles.length];
+      var t = now + 0.03 + i * 0.042;
+      playTone({
+        ctx: ctx,
+        startTime: t,
+        duration: 0.22,
+        attack: 0.003,
+        gain: 0.085,
+        type: 'sine',
+        freqStart: f,
+        freqEnd: f * 0.96,
+        filterFreq: 4200
+      });
+    }
+  }
+
   global.MicroBlast.Sound = {
     unlock: unlock,
     isMuted: isMuted,
@@ -603,6 +643,7 @@
     playGameOver: playGameOver,
     playQuizCorrect: playQuizCorrect,
     playQuizWrong: playQuizWrong,
-    playRevive: playRevive
+    playRevive: playRevive,
+    playFirework: playFirework
   };
 })(typeof window !== 'undefined' ? window : this);
