@@ -4,10 +4,12 @@
   root.MicroBlast = root.MicroBlast || {};
 
   var STORAGE_KEY = 'claude_micro_blast_state_v1';
-  var TOUCH_GAIN_X = 1.24;
-  var TOUCH_GAIN_Y = 1.42;
+  var TOUCH_GAIN_X = 1.18;
+  var TOUCH_GAIN_Y = 1.32;
   var SNAP_RADIUS = 0.58;
   var DRAG_THRESHOLD_PX = 4;
+  var TOUCH_DRAG_THRESHOLD_PX = 2;
+  var PICKUP_GLIDE_MS = 72;
 
   var TILE_HEX = {
     terracotta: '#D47353',
@@ -19,8 +21,35 @@
     teal: '#497A7C'
   };
 
+  var TILE_RGB = {
+    terracotta: '212, 115, 83',
+    ochre: '200, 153, 65',
+    sage: '94, 135, 104',
+    slate: '86, 119, 146',
+    fig: '134, 99, 122',
+    sienna: '180, 94, 66',
+    teal: '73, 122, 124'
+  };
+
   var FIREWORK_PALETTE = ['#D47353', '#F4C86A', '#FFF4DC', '#E39276', '#5E8768', '#567792'];
   var LETTERS = ['A', 'B', 'C', 'D'];
+  var numFormatter = (typeof Intl !== 'undefined' && typeof Intl.NumberFormat === 'function')
+    ? new Intl.NumberFormat('en-US')
+    : null;
+
+  function formatNumber(n) {
+    return numFormatter ? numFormatter.format(n) : String(n);
+  }
+
+  function triggerHaptic(pattern) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch (e) {
+      // Ignore on unsupported browsers (e.g. iOS Safari)
+    }
+  }
 
   var noopSound = {
     unlock: function () { return false; },
@@ -53,18 +82,18 @@
 
   var dom = {};
   var cellEls = [];
+  var renderedBoard = [];
   var previewCells = [];
   var willClearCells = [];
+  var activePreviewColor = '';
 
   var state = null;
   var selectedSlot = null;
   var dragState = null;
   var cachedGeo = null;
   var returnTimer = null;
-  var dealTimer = null;
-  var impactTimer = null;
-  var comboFlashTimer = null;
-  var scorePopTimer = null;
+  var animTimers = {};
+  var saveTimer = null;
   var isAnimatingClear = false;
   var isGameOverFlow = false;
   var gameOverTimer = null;
@@ -92,8 +121,8 @@
 
   var currentQuiz = null; // { question, shuffledOrder, correctDisplayIdx, answered, isPractice }
 
-  var scoreTween = { current: 0, target: 0, raf: null };
-  var bestTween = { current: 0, target: 0, raf: null };
+  var scoreTween = { current: 0, target: 0, displayed: -1, raf: null };
+  var bestTween = { current: 0, target: 0, displayed: -1, raf: null };
 
   // ---------- Utilities ----------
 
@@ -276,13 +305,54 @@
     return fresh;
   }
 
-  function saveState() {
+  function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
     if (!state) return;
     try {
       safeStorageSet(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       // Ignore serialization errors
     }
+  }
+
+  function saveState() {
+    flushSave();
+  }
+
+  function scheduleSave() {
+    if (!state) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      flushSave();
+    }, 90);
+  }
+
+  function restartCssAnim(el, cls, timerKey, durationMs) {
+    if (!el) return;
+    if (animTimers[timerKey]) {
+      clearTimeout(animTimers[timerKey]);
+      animTimers[timerKey] = null;
+    }
+    el.classList.remove(cls);
+    var nextFrame = typeof root.requestAnimationFrame === 'function'
+      ? root.requestAnimationFrame
+      : function (fn) { return setTimeout(fn, 16); };
+    nextFrame(function () {
+      nextFrame(function () {
+        if (!el) return;
+        el.classList.add(cls);
+        if (durationMs > 0) {
+          animTimers[timerKey] = setTimeout(function () {
+            animTimers[timerKey] = null;
+            el.classList.remove(cls);
+          }, durationMs);
+        }
+      });
+    });
   }
 
   // ---------- DOM Cache ----------
@@ -412,13 +482,16 @@
     if (immediate || target === tweenObj.current) {
       tweenObj.current = target;
       tweenObj.target = target;
-      el.textContent = target.toLocaleString('en-US');
+      if (tweenObj.displayed !== target) {
+        tweenObj.displayed = target;
+        el.textContent = formatNumber(target);
+      }
       return;
     }
 
     var startVal = tweenObj.current;
     var diff = target - startVal;
-    var duration = Math.min(360, Math.max(140, Math.abs(diff) * 4));
+    var duration = Math.min(320, Math.max(120, Math.abs(diff) * 4));
     var startTime = performance.now();
     tweenObj.target = target;
 
@@ -428,12 +501,18 @@
       var eased = 1 - Math.pow(1 - t, 3);
       var val = Math.round(startVal + diff * eased);
       tweenObj.current = val;
-      el.textContent = val.toLocaleString('en-US');
+      if (val !== tweenObj.displayed) {
+        tweenObj.displayed = val;
+        el.textContent = formatNumber(val);
+      }
       if (t < 1) {
         tweenObj.raf = requestAnimationFrame(step);
       } else {
         tweenObj.current = target;
-        el.textContent = target.toLocaleString('en-US');
+        if (tweenObj.displayed !== target) {
+          tweenObj.displayed = target;
+          el.textContent = formatNumber(target);
+        }
         tweenObj.raf = null;
       }
     }
@@ -446,14 +525,7 @@
     tweenNumber(bestTween, dom.bestValue, state.bestScore, immediate);
 
     if (scoreChanged && dom.scoreValue) {
-      if (scorePopTimer) clearTimeout(scorePopTimer);
-      dom.scoreValue.classList.remove('is-score-pop');
-      void dom.scoreValue.offsetWidth;
-      dom.scoreValue.classList.add('is-score-pop');
-      scorePopTimer = setTimeout(function () {
-        scorePopTimer = null;
-        if (dom.scoreValue) dom.scoreValue.classList.remove('is-score-pop');
-      }, 240);
+      restartCssAnim(dom.scoreValue, 'is-score-pop', 'scorePop', 240);
     }
 
     if (dom.comboPill) {
@@ -461,20 +533,29 @@
         var movesUsed = Math.min(2, Math.max(0, Number(state.movesSinceClear) || 0));
         var remMoves = 2 - movesUsed;
         var labelText = state.combo >= 3 ? ('COMBO ×' + state.combo + ' ★') : ('COMBO ×' + state.combo);
-        var pip1Cls = remMoves >= 1 ? (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip is-lit') : 'combo-pip';
-        var pip2Cls = remMoves >= 2 ? 'combo-pip is-lit' : (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip');
+        var comboSig = labelText + '|' + movesUsed;
 
-        dom.comboPill.innerHTML =
-          '<span>' + labelText + '</span>' +
-          '<span class="combo-pips" aria-hidden="true">' +
-            '<span class="' + pip1Cls + '"></span>' +
-            '<span class="' + pip2Cls + '"></span>' +
-          '</span>';
+        if (dom.comboPill.dataset.sig !== comboSig) {
+          dom.comboPill.dataset.sig = comboSig;
+          var pip1Cls = remMoves >= 1 ? (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip is-lit') : 'combo-pip';
+          var pip2Cls = remMoves >= 2 ? 'combo-pip is-lit' : (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip');
+
+          dom.comboPill.innerHTML =
+            '<span>' + labelText + '</span>' +
+            '<span class="combo-pips" aria-hidden="true">' +
+              '<span class="' + pip1Cls + '"></span>' +
+              '<span class="' + pip2Cls + '"></span>' +
+            '</span>';
+        }
         dom.comboPill.classList.remove('is-hidden');
         dom.comboPill.classList.toggle('is-hot', state.combo === 2);
         dom.comboPill.classList.toggle('is-blazing', state.combo >= 3);
         dom.comboPill.classList.toggle('is-expiring', movesUsed >= 2);
       } else {
+        if (dom.comboPill.dataset.sig) {
+          dom.comboPill.dataset.sig = '';
+          dom.comboPill.innerHTML = '';
+        }
         dom.comboPill.classList.add('is-hidden');
         dom.comboPill.classList.remove('is-hot', 'is-blazing', 'is-expiring');
       }
@@ -552,8 +633,10 @@
   function initBoardDOM() {
     dom.gameBoard.innerHTML = '';
     cellEls = [];
+    renderedBoard = [];
     for (var r = 0; r < Engine.BOARD_SIZE; r++) {
       var rowArr = [];
+      var trackArr = [];
       for (var c = 0; c < Engine.BOARD_SIZE; c++) {
         var cell = document.createElement('div');
         cell.className = 'board-cell';
@@ -562,8 +645,10 @@
         cell.setAttribute('role', 'gridcell');
         dom.gameBoard.appendChild(cell);
         rowArr.push(cell);
+        trackArr.push(null);
       }
       cellEls.push(rowArr);
+      renderedBoard.push(trackArr);
     }
   }
 
@@ -574,39 +659,49 @@
     }
   }
 
-  function renderBoard() {
+  function renderBoard(forceAll) {
     for (var r = 0; r < Engine.BOARD_SIZE; r++) {
       for (var c = 0; c < Engine.BOARD_SIZE; c++) {
         var cell = cellEls[r][c];
-        var color = state.board[r][c];
-        cell.className = 'board-cell';
-        cell.style.removeProperty('--clear-delay');
-        if (color) {
-          cell.classList.add('is-filled', 'tile-' + color);
+        var color = state.board[r][c] || null;
+        var prevColor = renderedBoard[r][c];
+        var needsReset = forceAll ||
+          prevColor !== color ||
+          cell.classList.contains('is-clearing') ||
+          cell.classList.contains('is-revive-blast') ||
+          cell.classList.contains('is-will-clear') ||
+          cell.classList.contains('is-preview');
+
+        if (needsReset) {
+          cell.className = color ? ('board-cell is-filled tile-' + color) : 'board-cell';
+          if (cell.style.getPropertyValue('--clear-delay')) {
+            cell.style.removeProperty('--clear-delay');
+          }
+          renderedBoard[r][c] = color;
         }
       }
     }
     previewCells = [];
     willClearCells = [];
+    activePreviewColor = '';
   }
 
   function clearPreview() {
-    for (var i = 0; i < previewCells.length; i++) {
+    var prevCls = activePreviewColor ? ('preview-' + activePreviewColor) : '';
+    var i;
+    for (i = 0; i < previewCells.length; i++) {
       var el = previewCells[i];
       el.classList.remove('is-preview');
-      for (var ci = 0; ci < Engine.COLORS.length; ci++) {
-        el.classList.remove('preview-' + Engine.COLORS[ci]);
-      }
+      if (prevCls) el.classList.remove(prevCls);
     }
-    for (var j = 0; j < willClearCells.length; j++) {
-      var wEl = willClearCells[j];
+    for (i = 0; i < willClearCells.length; i++) {
+      var wEl = willClearCells[i];
       wEl.classList.remove('is-will-clear');
-      for (var cj = 0; cj < Engine.COLORS.length; cj++) {
-        wEl.classList.remove('preview-' + Engine.COLORS[cj]);
-      }
+      if (prevCls) wEl.classList.remove(prevCls);
     }
     previewCells = [];
     willClearCells = [];
+    activePreviewColor = '';
   }
 
   function applyPreview(piece, row, col) {
@@ -616,17 +711,20 @@
     var prev = Engine.previewPlacement(state.board, piece, row, col);
     if (!prev.valid) return null;
 
+    var pCls = 'preview-' + piece.color;
+    activePreviewColor = piece.color;
+
     for (var i = 0; i < prev.cells.length; i++) {
       var pc = prev.cells[i];
       var el = cellEls[pc.row][pc.col];
-      el.classList.add('is-preview', 'preview-' + piece.color);
+      el.classList.add('is-preview', pCls);
       previewCells.push(el);
     }
 
     for (var j = 0; j < prev.clearCells.length; j++) {
       var cc = prev.clearCells[j];
       var cel = cellEls[cc.row][cc.col];
-      cel.classList.add('is-will-clear', 'preview-' + piece.color);
+      cel.classList.add('is-will-clear', pCls);
       willClearCells.push(cel);
     }
 
@@ -767,10 +865,11 @@
     }
   }
 
-  function drawFourPointStar(ctx, x, y, r, rot) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
+  function isCompactDevice() {
+    return (root.innerWidth || 800) <= 520;
+  }
+
+  function drawFourPointStarPath(ctx, r) {
     ctx.beginPath();
     var inner = r * 0.3;
     ctx.moveTo(0, -r);
@@ -783,12 +882,11 @@
     ctx.lineTo(-inner, -inner);
     ctx.closePath();
     ctx.fill();
-    ctx.restore();
   }
 
   function explodeFireworkShell(x, y, baseColor) {
     if (!fxCtx) return;
-    var count = 28;
+    var count = isCompactDevice() ? 20 : 26;
     var accent = baseColor || FIREWORK_PALETTE[Math.floor(Math.random() * FIREWORK_PALETTE.length)];
     var gold = '#F4C86A';
     var cream = '#FFF4DC';
@@ -817,7 +915,7 @@
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 8,
         age: 0,
-        life: 0.58 + Math.random() * 0.28
+        life: 0.56 + Math.random() * 0.26
       });
     }
     ensureFxLoop();
@@ -833,14 +931,19 @@
     fxState.lastTime = now;
 
     var dpr = fxState.dpr || 1;
+    var padX = fxState.padX;
+    var padY = fxState.padY;
+    var baseTx = dpr * padX;
+    var baseTy = dpr * padY;
+    var transformed = false;
+
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fxCtx.clearRect(0, 0, fxState.width, fxState.height);
-    fxCtx.save();
-    fxCtx.translate(fxState.padX, fxState.padY);
+    fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
 
     var i;
 
-    // 1. Line-clear luminous sweep beams
+    // 1. Line-clear luminous sweep beams (zero per-frame gradient allocations)
     for (i = fxState.beams.length - 1; i >= 0; i--) {
       var b = fxState.beams[i];
       b.age += dt;
@@ -850,31 +953,32 @@
         continue;
       }
       var easeOut = 1 - Math.pow(1 - bt, 3);
-      var alpha = (1 - bt) * 0.72;
-      fxCtx.save();
-      fxCtx.globalAlpha = alpha;
-      var grad;
+      var alpha = (1 - bt) * 0.58;
+      var headLen = Math.min(26, b.len * 0.22);
       if (b.dir === 'row') {
         var curW = b.len * easeOut;
-        grad = fxCtx.createLinearGradient(b.x, b.y, b.x + curW, b.y);
-        grad.addColorStop(0, 'rgba(244, 200, 106, 0.0)');
-        grad.addColorStop(0.55, b.color);
-        grad.addColorStop(1, 'rgba(255, 246, 224, 0.95)');
-        fxCtx.fillStyle = grad;
+        fxCtx.globalAlpha = alpha;
+        fxCtx.fillStyle = b.color;
         fxCtx.fillRect(b.x, b.y, curW, b.thick);
+        if (curW > headLen) {
+          fxCtx.globalAlpha = (1 - bt) * 0.72;
+          fxCtx.fillStyle = '#FFF6E0';
+          fxCtx.fillRect(b.x + curW - headLen, b.y, headLen, b.thick);
+        }
       } else {
         var curH = b.len * easeOut;
-        grad = fxCtx.createLinearGradient(b.x, b.y, b.x, b.y + curH);
-        grad.addColorStop(0, 'rgba(244, 200, 106, 0.0)');
-        grad.addColorStop(0.55, b.color);
-        grad.addColorStop(1, 'rgba(255, 246, 224, 0.95)');
-        fxCtx.fillStyle = grad;
+        fxCtx.globalAlpha = alpha;
+        fxCtx.fillStyle = b.color;
         fxCtx.fillRect(b.x, b.y, b.thick, curH);
+        if (curH > headLen) {
+          fxCtx.globalAlpha = (1 - bt) * 0.72;
+          fxCtx.fillStyle = '#FFF6E0';
+          fxCtx.fillRect(b.x, b.y + curH - headLen, b.thick, headLen);
+        }
       }
-      fxCtx.restore();
     }
 
-    // 2. Shockwave rings
+    // 2. Shockwave rings (zero save/restore overhead)
     for (i = fxState.rings.length - 1; i >= 0; i--) {
       var r = fxState.rings[i];
       r.age += dt;
@@ -885,55 +989,55 @@
       }
       var re = 1 - Math.pow(1 - rt, 3);
       var rad = r.startR + (r.endR - r.startR) * re;
-      fxCtx.save();
-      fxCtx.globalAlpha = (1 - rt) * 0.78;
+      fxCtx.globalAlpha = (1 - rt) * 0.76;
       fxCtx.strokeStyle = r.color;
       fxCtx.lineWidth = Math.max(0.8, r.width * (1 - rt * 0.75));
       fxCtx.beginPath();
       fxCtx.arc(r.x, r.y, rad, 0, Math.PI * 2);
       fxCtx.stroke();
-      fxCtx.restore();
     }
 
     // 3. Rising firework rockets
-    for (i = fxState.rockets.length - 1; i >= 0; i--) {
-      var rk = fxState.rockets[i];
-      if (rk.delay > 0) {
-        rk.delay -= dt;
-        continue;
-      }
-      rk.age += dt;
-      var kt = Math.min(1, rk.age / rk.life);
-      var ke = 1 - Math.pow(1 - kt, 2);
-      rk.px = rk.x;
-      rk.py = rk.y;
-      rk.x = rk.sx + (rk.tx - rk.sx) * ke;
-      rk.y = rk.sy + (rk.ty - rk.sy) * ke - Math.sin(kt * Math.PI) * 14;
-
-      fxCtx.save();
-      fxCtx.strokeStyle = '#F4C86A';
-      fxCtx.lineWidth = 2.4;
+    if (fxState.rockets.length > 0) {
+      fxCtx.globalAlpha = 1;
       fxCtx.lineCap = 'round';
-      fxCtx.beginPath();
-      fxCtx.moveTo(rk.px, rk.py);
-      fxCtx.lineTo(rk.x, rk.y);
-      fxCtx.stroke();
+      for (i = fxState.rockets.length - 1; i >= 0; i--) {
+        var rk = fxState.rockets[i];
+        if (rk.delay > 0) {
+          rk.delay -= dt;
+          continue;
+        }
+        rk.age += dt;
+        var kt = Math.min(1, rk.age / rk.life);
+        var ke = 1 - Math.pow(1 - kt, 2);
+        rk.px = rk.x;
+        rk.py = rk.y;
+        rk.x = rk.sx + (rk.tx - rk.sx) * ke;
+        rk.y = rk.sy + (rk.ty - rk.sy) * ke - Math.sin(kt * Math.PI) * 14;
 
-      fxCtx.fillStyle = '#FFF4DC';
-      fxCtx.beginPath();
-      fxCtx.arc(rk.x, rk.y, 2.5, 0, Math.PI * 2);
-      fxCtx.fill();
-      fxCtx.restore();
+        fxCtx.strokeStyle = '#F4C86A';
+        fxCtx.lineWidth = 2.4;
+        fxCtx.beginPath();
+        fxCtx.moveTo(rk.px, rk.py);
+        fxCtx.lineTo(rk.x, rk.y);
+        fxCtx.stroke();
 
-      if (kt >= 1) {
-        fxState.rockets.splice(i, 1);
-        explodeFireworkShell(rk.tx, rk.ty, rk.color);
-        Sound.playFirework(rk.intensity || 1);
+        fxCtx.fillStyle = '#FFF4DC';
+        fxCtx.beginPath();
+        fxCtx.arc(rk.x, rk.y, 2.5, 0, Math.PI * 2);
+        fxCtx.fill();
+
+        if (kt >= 1) {
+          fxState.rockets.splice(i, 1);
+          explodeFireworkShell(rk.tx, rk.ty, rk.color);
+          Sound.playFirework(rk.intensity || 1);
+        }
       }
     }
 
     // 4. Particles (stoneware shards, firework comet sparks, twinkling stars)
     var dragPow60 = Math.pow(0.94, dt * 60);
+    fxCtx.lineCap = 'round';
     for (i = fxState.particles.length - 1; i >= 0; i--) {
       var p = fxState.particles[i];
       p.age += dt;
@@ -953,31 +1057,46 @@
       p.rot += p.vrot * dt;
 
       var pAlpha = pt < 0.12 ? (pt / 0.12) : Math.max(0, 1 - Math.pow((pt - 0.12) / 0.88, 1.35));
-      fxCtx.save();
       fxCtx.globalAlpha = pAlpha;
-      fxCtx.fillStyle = p.color;
 
       if (p.kind === 'spark') {
+        if (transformed) {
+          fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+          transformed = false;
+        }
         fxCtx.strokeStyle = p.color;
         fxCtx.lineWidth = Math.max(1.2, p.size * (1 - pt * 0.45));
-        fxCtx.lineCap = 'round';
         fxCtx.beginPath();
         fxCtx.moveTo(p.px, p.py);
         fxCtx.lineTo(p.x, p.y);
         fxCtx.stroke();
-      } else if (p.kind === 'star') {
-        var starR = p.size * (0.75 + 0.35 * Math.sin(p.age * 24));
-        drawFourPointStar(fxCtx, p.x, p.y, starR, p.rot);
       } else {
-        var curS = p.size * (1 - pt * 0.45);
-        fxCtx.translate(p.x, p.y);
-        fxCtx.rotate(p.rot);
-        fxCtx.fillRect(-curS / 2, -curS / 2, curS, curS);
+        var cos = Math.cos(p.rot);
+        var sin = Math.sin(p.rot);
+        fxCtx.setTransform(
+          dpr * cos,
+          dpr * sin,
+          -dpr * sin,
+          dpr * cos,
+          baseTx + p.x * dpr,
+          baseTy + p.y * dpr
+        );
+        transformed = true;
+        fxCtx.fillStyle = p.color;
+        if (p.kind === 'star') {
+          var starR = p.size * (0.75 + 0.35 * Math.sin(p.age * 24));
+          drawFourPointStarPath(fxCtx, starR);
+        } else {
+          var curS = p.size * (1 - pt * 0.45);
+          fxCtx.fillRect(-curS * 0.5, -curS * 0.5, curS, curS);
+        }
       }
-      fxCtx.restore();
     }
 
-    fxCtx.restore();
+    if (transformed) {
+      fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+    }
+    fxCtx.globalAlpha = 1;
 
     if (
       fxState.particles.length > 0 ||
@@ -1045,8 +1164,8 @@
     var geo = getBoardGeometry();
     var baseX = geo.originLeft - geo.layerLeft + geo.cellSize / 2;
     var baseY = geo.originTop - geo.layerTop + geo.cellSize / 2;
-    var maxCells = Math.min(cells.length, 32);
-    var perCell = cells.length > 16 ? 2 : 3;
+    var maxCells = Math.min(cells.length, 28);
+    var perCell = (cells.length > 16 || isCompactDevice()) ? 2 : 3;
 
     for (var i = 0; i < maxCells; i++) {
       var item = cells[i];
@@ -1072,7 +1191,7 @@
           rot: Math.random() * Math.PI,
           vrot: (Math.random() - 0.5) * 12,
           age: 0,
-          life: 0.38 + Math.random() * 0.18
+          life: 0.36 + Math.random() * 0.16
         });
       }
     }
@@ -1118,24 +1237,10 @@
   function triggerBoardComboImpact(withFlash, withBump) {
     if (!dom.boardContainer) return;
     if (withBump) {
-      if (impactTimer) clearTimeout(impactTimer);
-      dom.boardContainer.classList.remove('is-impact-bump');
-      void dom.boardContainer.offsetWidth;
-      dom.boardContainer.classList.add('is-impact-bump');
-      impactTimer = setTimeout(function () {
-        impactTimer = null;
-        if (dom.boardContainer) dom.boardContainer.classList.remove('is-impact-bump');
-      }, 260);
+      restartCssAnim(dom.boardContainer, 'is-impact-bump', 'impactBump', 260);
     }
     if (withFlash) {
-      if (comboFlashTimer) clearTimeout(comboFlashTimer);
-      dom.boardContainer.classList.remove('is-combo-flash');
-      void dom.boardContainer.offsetWidth;
-      dom.boardContainer.classList.add('is-combo-flash');
-      comboFlashTimer = setTimeout(function () {
-        comboFlashTimer = null;
-        if (dom.boardContainer) dom.boardContainer.classList.remove('is-combo-flash');
-      }, 540);
+      restartCssAnim(dom.boardContainer, 'is-combo-flash', 'comboFlash', 540);
     }
   }
 
@@ -1295,6 +1400,7 @@
           if (sig !== ds.lastClearSig) {
             ds.lastClearSig = sig;
             Sound.playClearPreview();
+            triggerHaptic(5);
           }
         } else {
           ds.lastClearSig = '';
@@ -1309,46 +1415,38 @@
 
   function applyGhostTransform(x, y, scale) {
     dom.dragGhost.style.transform =
-      'translate3d(' + x.toFixed(2) + 'px, ' + y.toFixed(2) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+      'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
   }
 
   function stepDragFrame(now) {
     if (!dragState || !dragState.isDragging) return;
     var ds = dragState;
-    var dt = ds.lastFrameTime ? (now - ds.lastFrameTime) / 1000 : (1 / 60);
-    if (dt < 0.001) dt = 0.001;
-    else if (dt > 0.05) dt = 0.05;
-    ds.lastFrameTime = now;
+    ds.rafId = null;
 
-    var visualX = ds.targetX;
-    var visualY = ds.targetY;
-    if (ds.lastTarget) {
-      var snapLeft = ds.geo.originLeft + ds.lastTarget.col * ds.geo.pitch;
-      var snapTop = ds.geo.originTop + ds.lastTarget.row * ds.geo.pitch;
-      visualX = ds.targetX * 0.76 + snapLeft * 0.24;
-      visualY = ds.targetY * 0.76 + snapTop * 0.24;
+    var elapsed = now - ds.pickupStartTime;
+    if (elapsed < PICKUP_GLIDE_MS) {
+      var t = Math.max(0, elapsed / PICKUP_GLIDE_MS);
+      var eased = 1 - Math.pow(1 - t, 3);
+      ds.renderX = ds.pickupX + (ds.targetX - ds.pickupX) * eased;
+      ds.renderY = ds.pickupY + (ds.targetY - ds.pickupY) * eased;
+      ds.renderScale = ds.startScale + (1.0 - ds.startScale) * eased;
+      applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale);
+      scheduleDragRender(ds);
+      return;
     }
 
-    var posAlpha = 1 - Math.exp(-32 * dt);
-    var scaleAlpha = 1 - Math.exp(-26 * dt);
-
-    ds.renderX += (visualX - ds.renderX) * posAlpha;
-    ds.renderY += (visualY - ds.renderY) * posAlpha;
-    ds.renderScale += (1.0 - ds.renderScale) * scaleAlpha;
-
-    applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale);
-
-    if (typeof root.requestAnimationFrame === 'function') {
-      ds.rafId = root.requestAnimationFrame(stepDragFrame);
-    }
+    ds.renderX = ds.targetX;
+    ds.renderY = ds.targetY;
+    ds.renderScale = 1.0;
+    applyGhostTransform(ds.renderX, ds.renderY, 1.0);
   }
 
-  function startDragLoop(ds) {
+  function scheduleDragRender(ds) {
+    if (!ds || ds.rafId) return;
     if (typeof root.requestAnimationFrame !== 'function') {
       applyGhostTransform(ds.targetX, ds.targetY, 1.0);
       return;
     }
-    ds.lastFrameTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     ds.rafId = root.requestAnimationFrame(stepDragFrame);
   }
 
@@ -1365,9 +1463,7 @@
     dragState.targetX = coords.left;
     dragState.targetY = coords.top;
     updateDragSnapPreview(dragState, coords.left, coords.top);
-    if (typeof root.requestAnimationFrame !== 'function') {
-      applyGhostTransform(coords.left, coords.top, 1.0);
-    }
+    scheduleDragRender(dragState);
   }
 
   function cancelPendingReturn() {
@@ -1421,11 +1517,17 @@
     var rect = slotEl.getBoundingClientRect();
     var returnLeft = (rect.left + rect.width / 2) - ds.ghostWidth / 2;
     var returnTop = (rect.top + rect.height / 2) - ds.ghostHeight / 2;
+    var targetScale = ds.startScale || 0.6;
 
     dom.dragGhost.classList.add('is-returning');
-    void dom.dragGhost.offsetWidth;
-    applyGhostTransform(returnLeft, returnTop, ds.startScale || 0.6);
-    dom.dragGhost.style.opacity = '0.85';
+    var nextFrame = typeof root.requestAnimationFrame === 'function'
+      ? root.requestAnimationFrame
+      : function (fn) { return setTimeout(fn, 0); };
+    nextFrame(function () {
+      if (!dom.dragGhost || dom.dragGhost.hidden) return;
+      applyGhostTransform(returnLeft, returnTop, targetScale);
+      dom.dragGhost.style.opacity = '0.82';
+    });
 
     returnTimer = setTimeout(function () {
       returnTimer = null;
@@ -1439,7 +1541,7 @@
       if (slotEl) {
         slotEl.classList.remove('is-dragging-source');
       }
-    }, 170);
+    }, 155);
   }
 
   function handleSlotPointerDown(slotIndex, e) {
@@ -1464,8 +1566,9 @@
     }
 
     var geo = getBoardGeometry(true);
+    var estPieceH = piece.rows * geo.cellSize + Math.max(0, piece.rows - 1) * geo.gap;
     var touchLift = e.pointerType === 'touch'
-      ? Math.round(Math.min(92, Math.max(74, geo.cellSize * 2.05)))
+      ? Math.round(Math.min(118, Math.max(76, geo.cellSize * 1.65 + estPieceH * 0.34)))
       : 0;
 
     dragState = {
@@ -1481,13 +1584,15 @@
       ghostWidth: 0,
       ghostHeight: 0,
       startScale: 0.65,
+      pickupX: 0,
+      pickupY: 0,
+      pickupStartTime: 0,
       renderX: 0,
       renderY: 0,
       renderScale: 0.65,
       targetX: 0,
       targetY: 0,
       rafId: null,
-      lastFrameTime: 0,
       lastTarget: null,
       lastClearSig: ''
     };
@@ -1496,13 +1601,11 @@
   function handleSlotPointerMove(e) {
     if (!dragState || e.pointerId !== dragState.pointerId) return;
 
-    var dx = e.clientX - dragState.startX;
-    var dy = e.clientY - dragState.startY;
-    var dist = Math.hypot(dx, dy);
-
     if (!dragState.isDragging) {
-      var threshold = dragState.pointerType === 'touch' ? 3 : DRAG_THRESHOLD_PX;
-      if (dist < threshold) return;
+      var dx = e.clientX - dragState.startX;
+      var dy = e.clientY - dragState.startY;
+      var threshold = dragState.pointerType === 'touch' ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX;
+      if ((dx * dx + dy * dy) < threshold * threshold) return;
 
       var slotEl = dom.traySlots[dragState.slotIndex];
       var pieceEl = slotEl ? slotEl.querySelector('.tray-piece') : null;
@@ -1520,10 +1623,17 @@
       dragState.ghostHeight = size.height;
 
       var startScale = Math.max(0.45, Math.min(0.85, sourceRect.width / Math.max(1, size.width)));
+      var initX = (sourceRect.left + sourceRect.width / 2) - size.width / 2;
+      var initY = (sourceRect.top + sourceRect.height / 2) - size.height / 2;
       dragState.startScale = startScale;
       dragState.renderScale = startScale;
-      dragState.renderX = (sourceRect.left + sourceRect.width / 2) - size.width / 2;
-      dragState.renderY = (sourceRect.top + sourceRect.height / 2) - size.height / 2;
+      dragState.pickupX = initX;
+      dragState.pickupY = initY;
+      dragState.renderX = initX;
+      dragState.renderY = initY;
+      dragState.pickupStartTime = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now()
+        : Date.now();
 
       if (slotEl) {
         slotEl.classList.add('is-dragging-source');
@@ -1535,8 +1645,9 @@
       applyGhostTransform(dragState.renderX, dragState.renderY, dragState.renderScale);
 
       updateDragSnapPreview(dragState, coords.left, coords.top);
-      startDragLoop(dragState);
+      scheduleDragRender(dragState);
       Sound.playPickup();
+      triggerHaptic(6);
       return;
     }
 
@@ -1677,6 +1788,7 @@
     if (!res.valid) return;
 
     Sound.playPlace(piece.cells.length);
+    triggerHaptic(8);
 
     // Update logical state immediately
     var prevBest = state.bestScore;
@@ -1701,10 +1813,11 @@
       var cel = cellEls[pc.row][pc.col];
       clearAllColorClasses(cel);
       cel.classList.add('is-filled', 'tile-' + piece.color, 'is-just-placed');
+      renderedBoard[pc.row][pc.col] = res.board[pc.row][pc.col];
       (function (node) {
         setTimeout(function () {
           node.classList.remove('is-just-placed');
-        }, 220);
+        }, 210);
       })(cel);
     }
 
@@ -1726,6 +1839,7 @@
     if (res.lineCount > 0) {
       isAnimatingClear = true;
       Sound.playClear(res.lineCount, res.nextCombo);
+      triggerHaptic(res.lineCount >= 2 || res.nextCombo >= 2 ? [10, 22, 14] : 12);
       if (res.allClear) {
         Sound.playAllClear();
       }
@@ -1787,19 +1901,7 @@
 
   function triggerTrayDealAnimation() {
     if (!dom.pieceTray) return;
-    if (dealTimer) {
-      clearTimeout(dealTimer);
-      dealTimer = null;
-    }
-    dom.pieceTray.classList.remove('is-dealing');
-    void dom.pieceTray.offsetWidth;
-    dom.pieceTray.classList.add('is-dealing');
-    dealTimer = setTimeout(function () {
-      dealTimer = null;
-      if (dom.pieceTray) {
-        dom.pieceTray.classList.remove('is-dealing');
-      }
-    }, 380);
+    restartCssAnim(dom.pieceTray, 'is-dealing', 'trayDeal', 380);
   }
 
   function finishPostMove(needsRefill) {
@@ -1811,7 +1913,7 @@
     if (needsRefill) {
       triggerTrayDealAnimation();
     }
-    saveState();
+    scheduleSave();
 
     if (!Engine.hasAnyValidMove(state.board, state.tray)) {
       triggerGameOverFlow();
@@ -1828,15 +1930,10 @@
     renderTray();
 
     Sound.playGameOver();
+    triggerHaptic([18, 36, 22]);
 
     if (dom.boardContainer) {
-      dom.boardContainer.classList.remove('is-gameover-shake');
-      // Trigger reflow so shake replays reliably
-      void dom.boardContainer.offsetWidth;
-      dom.boardContainer.classList.add('is-gameover-shake');
-      setTimeout(function () {
-        dom.boardContainer.classList.remove('is-gameover-shake');
-      }, 540);
+      restartCssAnim(dom.boardContainer, 'is-gameover-shake', 'gameOverShake', 540);
     }
 
     showBoardToast('Hết nước đi · No more moves', 0);
@@ -2365,7 +2462,12 @@
     if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
     if (clearTimer) { clearTimeout(clearTimer); clearTimer = null; }
     if (reviveTimer) { clearTimeout(reviveTimer); reviveTimer = null; }
-    if (dealTimer) { clearTimeout(dealTimer); dealTimer = null; }
+    for (var tk in animTimers) {
+      if (Object.prototype.hasOwnProperty.call(animTimers, tk) && animTimers[tk]) {
+        clearTimeout(animTimers[tk]);
+        animTimers[tk] = null;
+      }
+    }
 
     cleanupDragUI(true);
     clearFxCanvas();
@@ -2385,7 +2487,7 @@
     state = createFreshState(true);
     hadBestToBeat = state.bestScore > 0;
     brokeRecordThisRun = false;
-    renderBoard();
+    renderBoard(true);
     renderTray();
     triggerTrayDealAnimation();
     updateScoreUI(true);
@@ -2402,6 +2504,27 @@
         invalidateBoardGeometry();
         resizeFxCanvas();
       }, { passive: true });
+      root.addEventListener('orientationchange', function () {
+        setTimeout(function () {
+          invalidateBoardGeometry();
+          resizeFxCanvas();
+        }, 120);
+      }, { passive: true });
+      root.addEventListener('pagehide', flushSave);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        flushSave();
+      }
+    });
+
+    // Prevent iOS Safari long-press context menu & callout while dragging blocks
+    if (dom.pieceTray) {
+      dom.pieceTray.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    }
+    if (dom.boardContainer) {
+      dom.boardContainer.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     }
 
     // Tray slot pointer events (unified touch + mouse + pen)
@@ -2624,7 +2747,7 @@
         { uid: 'test_1', shapeId: bigShape.id, cells: bigShape.cells.slice(), rows: bigShape.rows, cols: bigShape.cols, color: 'ochre' },
         { uid: 'test_2', shapeId: bigShape.id, cells: bigShape.cells.slice(), rows: bigShape.rows, cols: bigShape.cols, color: 'sage' }
       ];
-      renderBoard();
+      renderBoard(true);
       renderTray();
       saveState();
     }
@@ -2663,7 +2786,7 @@
     applySoundUI();
     applyLangMode(state.langMode);
 
-    renderBoard();
+    renderBoard(true);
     renderTray();
     updateScoreUI(true);
     updateAccuracyAndBadges();

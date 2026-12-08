@@ -146,11 +146,9 @@
       var type = opts.type || 'sine';
       var freqStart = opts.freqStart || 440;
       var freqEnd = opts.freqEnd !== undefined ? opts.freqEnd : freqStart;
-      var filterFreq = opts.filterFreq || 3400;
-      var filterQ = opts.filterQ !== undefined ? opts.filterQ : 0.8;
+      var useFilter = opts.filterFreq !== false && opts.filterFreq !== 0;
 
       var osc = ctx.createOscillator();
-      var filter = ctx.createBiquadFilter();
       var gainNode = ctx.createGain();
 
       osc.type = type;
@@ -159,16 +157,20 @@
         osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), start + duration);
       }
 
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(filterFreq, start);
-      filter.Q.setValueAtTime(filterQ, start);
-
       gainNode.gain.setValueAtTime(0.0001, start);
       gainNode.gain.linearRampToValueAtTime(peakGain, start + attack);
       gainNode.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
-      osc.connect(filter);
-      filter.connect(gainNode);
+      if (useFilter && typeof ctx.createBiquadFilter === 'function') {
+        var filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(opts.filterFreq || 3400, start);
+        filter.Q.setValueAtTime(opts.filterQ !== undefined ? opts.filterQ : 0.8, start);
+        osc.connect(filter);
+        filter.connect(gainNode);
+      } else {
+        osc.connect(gainNode);
+      }
       gainNode.connect(masterGain);
 
       osc.start(start);
@@ -229,14 +231,14 @@
       type: 'sine',
       freqStart: 1280,
       freqEnd: 1520,
-      filterFreq: 3400
+      filterFreq: false
     });
   }
 
-  // Subtle ceramic cell-lock tick while gliding across valid cells (throttled)
+  // Subtle ceramic cell-lock tick while gliding across valid cells (lightweight, filter-free)
   function playSnap() {
-    var nowMs = Date.now();
-    if (nowMs - lastSnapAt < 45) return;
+    var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (nowMs - lastSnapAt < 52) return;
     lastSnapAt = nowMs;
 
     var ctx = getContext();
@@ -245,19 +247,19 @@
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.022,
+      duration: 0.02,
       attack: 0.002,
-      gain: 0.1,
+      gain: 0.088,
       type: 'sine',
-      freqStart: 980,
-      freqEnd: 740,
-      filterFreq: 2800
+      freqStart: 940,
+      freqEnd: 720,
+      filterFreq: false
     });
   }
 
   // Soft warm glass ping when preview detects imminent line clear (throttled)
   function playClearPreview() {
-    var nowMs = Date.now();
+    var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     if (nowMs - lastPreviewAt < 120) return;
     lastPreviewAt = nowMs;
 
@@ -267,13 +269,13 @@
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.12,
+      duration: 0.11,
       attack: 0.004,
-      gain: 0.1,
+      gain: 0.095,
       type: 'sine',
       freqStart: 1174.66,
       freqEnd: 1318.51,
-      filterFreq: 3500
+      filterFreq: false
     });
   }
 

@@ -241,6 +241,66 @@
     return clearing.concat(regular);
   }
 
+  function findCandidatePositions(board, piece) {
+    var rowCounts = [0, 0, 0, 0, 0, 0, 0, 0];
+    var colCounts = [0, 0, 0, 0, 0, 0, 0, 0];
+    var r, c, i;
+
+    for (r = 0; r < BOARD_SIZE; r++) {
+      var rowArr = board[r];
+      var rc = 0;
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (rowArr[c] !== null) {
+          rc++;
+          colCounts[c]++;
+        }
+      }
+      rowCounts[r] = rc;
+    }
+
+    // Aggregate per-row and per-col cell deltas for this piece once
+    var pieceRowCounts = [0, 0, 0, 0, 0];
+    var pieceColCounts = [0, 0, 0, 0, 0];
+    for (i = 0; i < piece.cells.length; i++) {
+      pieceRowCounts[piece.cells[i][0]]++;
+      pieceColCounts[piece.cells[i][1]]++;
+    }
+
+    var pRows = piece.rows || 1;
+    var pCols = piece.cols || 1;
+    var maxRow = BOARD_SIZE - pRows;
+    var maxCol = BOARD_SIZE - pCols;
+    var clearing = [];
+    var regular = [];
+
+    for (r = 0; r <= maxRow; r++) {
+      for (c = 0; c <= maxCol; c++) {
+        if (!canPlace(board, piece, r, c)) continue;
+        var clears = 0;
+        for (i = 0; i < pRows; i++) {
+          if (pieceRowCounts[i] > 0 && rowCounts[r + i] + pieceRowCounts[i] === BOARD_SIZE) {
+            clears++;
+          }
+        }
+        for (i = 0; i < pCols; i++) {
+          if (pieceColCounts[i] > 0 && colCounts[c + i] + pieceColCounts[i] === BOARD_SIZE) {
+            clears++;
+          }
+        }
+        if (clears > 0) {
+          clearing.push({ r: r, c: c, cleared: clears });
+        } else {
+          regular.push({ r: r, c: c, cleared: 0 });
+        }
+      }
+    }
+
+    if (clearing.length > 1) {
+      clearing.sort(function (a, b) { return b.cleared - a.cleared; });
+    }
+    return clearing.concat(regular);
+  }
+
   function canPlaceAllInSomeOrder(board, pieces, requireClear) {
     var list = [];
     if (Array.isArray(pieces)) {
@@ -251,22 +311,23 @@
     if (list.length === 0) return true;
     if (list.length === 1) {
       if (!requireClear) return hasValidPlacement(board, list[0]);
-      var singleCands = getCandidatePlacements(board, list[0]);
-      return singleCands.length > 0 && singleCands[0].cleared > 0;
+      var singlePos = findCandidatePositions(board, list[0]);
+      return singlePos.length > 0 && singlePos[0].cleared > 0;
     }
 
-    var budget = { remaining: 2400 };
+    var budget = { remaining: 900 };
 
     function dfs(curBoard, rem, hadClear) {
       if (rem.length === 0) return !requireClear || hadClear;
       if (rem.length === 1) {
         if (!requireClear || hadClear) return hasValidPlacement(curBoard, rem[0]);
-        var lastCands = getCandidatePlacements(curBoard, rem[0]);
-        return lastCands.length > 0 && lastCands[0].cleared > 0;
+        var lastPos = findCandidatePositions(curBoard, rem[0]);
+        return lastPos.length > 0 && lastPos[0].cleared > 0;
       }
       if (budget.remaining <= 0) return false;
 
-      // Try placing each distinct shape in `rem` next
+      // Gather lightweight candidate positions without cloning boards; order smallest non-empty first (MRV)
+      var branches = [];
       var seenShape = {};
       for (var idx = 0; idx < rem.length; idx++) {
         var piece = rem[idx];
@@ -274,18 +335,32 @@
         if (seenShape[key]) continue;
         seenShape[key] = true;
 
-        var candidates = getCandidatePlacements(curBoard, piece);
-        if (candidates.length === 0) continue;
+        var positions = findCandidatePositions(curBoard, piece);
+        if (positions.length === 0) continue;
+        branches.push({ idx: idx, piece: piece, positions: positions });
+      }
 
+      if (branches.length === 0) return false;
+      if (branches.length > 1) {
+        branches.sort(function (a, b) {
+          return a.positions.length - b.positions.length;
+        });
+      }
+
+      for (var b = 0; b < branches.length; b++) {
+        var br = branches[b];
         var nextRem = [];
         for (var j = 0; j < rem.length; j++) {
-          if (j !== idx) nextRem.push(rem[j]);
+          if (j !== br.idx) nextRem.push(rem[j]);
         }
 
-        for (var k = 0; k < candidates.length; k++) {
+        var posList = br.positions;
+        for (var k = 0; k < posList.length; k++) {
           budget.remaining--;
           if (budget.remaining <= 0) return false;
-          if (dfs(candidates[k].board, nextRem, hadClear || candidates[k].cleared > 0)) {
+          var pos = posList[k];
+          var sim = simulatePlaceAndClear(curBoard, br.piece, pos.r, pos.c);
+          if (dfs(sim.board, nextRem, hadClear || sim.cleared > 0)) {
             return true;
           }
         }
@@ -407,10 +482,12 @@
     var occupied = countOccupiedCells(board);
     var crowded = occupied >= 34;
     var attempt, trio;
+    var bestFallback = null;
+    var bestCount = 0;
 
     // Pass 1a: When board > 52% full, prioritize a 3-piece solvable trio that enables at least 1 line clear
     if (crowded) {
-      for (attempt = 0; attempt < 24; attempt++) {
+      for (attempt = 0; attempt < 16; attempt++) {
         trio = drawCandidateTrio(s);
         if (canPlaceAllInSomeOrder(board, trio, true)) {
           return trio;
@@ -418,18 +495,25 @@
       }
     }
 
-    // Pass 1b: Up to 45 attempts for any trio where all 3 can be placed in some order
-    for (attempt = 0; attempt < 45; attempt++) {
+    // Pass 1b: Up to 28 attempts for any trio where all 3 can be placed in some order
+    for (attempt = 0; attempt < 28; attempt++) {
       trio = drawCandidateTrio(s);
       if (canPlaceAllInSomeOrder(board, trio, false)) {
         return trio;
       }
+      var imm = countImmediatelyPlaceable(board, trio);
+      if (imm > bestCount) {
+        bestCount = imm;
+        bestFallback = trio;
+      }
     }
 
-    // Pass 2: Fallback up to 25 attempts where at least 1-2 pieces are immediately placeable
-    var bestFallback = null;
-    var bestCount = 0;
-    for (attempt = 0; attempt < 25; attempt++) {
+    if (bestFallback && bestCount >= 2) {
+      return bestFallback;
+    }
+
+    // Pass 2: Quick fallback up to 16 attempts where at least 1-2 pieces fit immediately
+    for (attempt = 0; attempt < 16; attempt++) {
       trio = drawCandidateTrio(s);
       var placeable = countImmediatelyPlaceable(board, trio);
       if (placeable >= 2) {
