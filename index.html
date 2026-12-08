@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Claude Blast · Micro — Kinh tế vi mô (Ch. 1–14)</title>
+  <meta name="description" content="Claude Blast · Micro — Trò chơi xếp khối Block Blast 8×8 kết hợp ôn tập thuần lý thuyết Kinh tế vi mô song ngữ Việt–Anh (Chương 1–14, giáo trình Mankiw).">
+  <meta name="theme-color" content="#FAF9F5">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FAF9F5'/%3E%3Cg fill='%23D97757'%3E%3Cpath d='M16 4.5l1.6 8.3 6.5-5.3-4.6 7 8 1.5-8 1.5 4.6 7-6.5-5.3L16 27.5l-1.6-8.3-6.5 5.3 4.6-7-8-1.5 8-1.5-4.6-7 6.5 5.3z'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Editorial Header -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M16 3.5L17.9 12.1L24.7 6.5L19.8 13.8L28.5 16L19.8 18.2L24.7 25.5L17.9 19.9L16 28.5L14.1 19.9L7.3 25.5L12.2 18.2L3.5 16L12.2 13.8L7.3 6.5L14.1 12.1L16 3.5Z" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Claude Blast</h1>
+          <span class="brand-sub">Micro · Ch. 1–14</span>
+        </div>
+      </div>
+
+      <nav class="header-actions" aria-label="Điều khiển trò chơi">
+        <button type="button" id="btn-scope" class="hdr-btn hdr-btn-pill" title="Chọn phạm vi chương Kinh tế vi mô (Ch. 1–14)" aria-haspopup="dialog">
+          <svg class="hdr-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+            <path d="M3.5 5.5H16.5M5.5 10H14.5M8 14.5H12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span id="scope-badge">Ch. 1–14</span>
+        </button>
+
+        <button type="button" id="btn-journal" class="hdr-btn hdr-btn-pill" title="Mở Sổ tay ôn tập Kinh tế vi mô" aria-haspopup="dialog">
+          <svg class="hdr-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+            <path d="M4.5 3.75H13.25C14.49 3.75 15.5 4.76 15.5 6V16.25H6.25C5.28 16.25 4.5 15.47 4.5 14.5V3.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M4.5 14.25C4.5 13.42 5.17 12.75 6 12.75H15.5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M7.75 7.25H12.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <span class="hdr-label">Sổ tay</span>
+          <span id="journal-count" class="count-badge" aria-label="Số câu cần ôn">0</span>
+        </button>
+
+        <button type="button" id="btn-sound" class="hdr-btn hdr-btn-icon" title="Bật / Tắt âm thanh" aria-label="Bật hoặc tắt âm thanh" aria-pressed="false">
+          <svg class="hdr-icon icon-sound-on" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M3.5 8H6.5L10.75 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M13.5 7.25C14.4 8.05 14.9 9 14.9 10C14.9 11 14.4 11.95 13.5 12.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M15.7 5.25C17.1 6.5 17.85 8.15 17.85 10C17.85 11.85 17.1 13.5 15.7 14.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <svg class="hdr-icon icon-sound-off" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M3.5 8H6.5L10.75 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M13.5 7.75L17.5 12.25M17.5 7.75L13.5 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button type="button" id="btn-theme" class="hdr-btn hdr-btn-icon" title="Chuyển giao diện Sáng / Tối" aria-label="Chuyển giao diện Sáng hoặc Tối">
+          <svg class="hdr-icon icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="3.25" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10 2.75V4.5M10 15.5V17.25M2.75 10H4.5M15.5 10H17.25M4.87 4.87L6.1 6.1M13.9 13.9L15.13 15.13M15.13 4.87L13.9 6.1M6.1 13.9L4.87 15.13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <svg class="hdr-icon icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M15.8 11.75A6.25 6.25 0 0 1 8.25 4.2A6.25 6.25 0 1 0 15.8 11.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button type="button" id="btn-restart" class="hdr-btn hdr-btn-icon" title="Chơi ván mới" aria-label="Chơi ván mới">
+          <svg class="hdr-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M15.75 10A5.75 5.75 0 1 1 14.05 5.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M14.25 3.25V6.25H11.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Game Stage -->
+    <main class="game-stage">
+      <!-- Score & Status Strip -->
+      <section class="score-strip" aria-label="Điểm số và độ chính xác">
+        <div class="score-metrics">
+          <div class="metric">
+            <span class="metric-label">Điểm</span>
+            <span id="score-value" class="metric-value">0</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric">
+            <span class="metric-label">Kỷ lục</span>
+            <span id="best-value" class="metric-value metric-value-best">0</span>
+          </div>
+        </div>
+
+        <div class="score-status">
+          <span id="combo-pill" class="combo-pill is-hidden" aria-live="polite">COMBO ×1</span>
+          <button type="button" id="quiz-accuracy-btn" class="accuracy-btn" title="Xem thống kê câu hỏi Kinh tế vi mô">
+            <span class="accuracy-dot" aria-hidden="true"></span>
+            <span class="accuracy-text">Vi mô · —%</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 8x8 Tactile Board -->
+      <section class="board-shell" aria-label="Khu vực bảng xếp khối">
+        <div id="board-container" class="board-container">
+          <div id="game-board" class="game-board" role="grid" aria-label="Bảng Block Blast 8×8"></div>
+          <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+          <div id="board-toast" class="board-toast" role="status" aria-live="polite" hidden></div>
+        </div>
+      </section>
+
+      <!-- 3-Slot Piece Tray -->
+      <section class="tray-section" aria-label="Khay khối hiện có">
+        <div id="piece-tray" class="piece-tray">
+          <div id="tray-slot-0" class="tray-slot" data-slot="0" role="button" tabindex="0" aria-label="Khối số 1"></div>
+          <div id="tray-slot-1" class="tray-slot" data-slot="1" role="button" tabindex="0" aria-label="Khối số 2"></div>
+          <div id="tray-slot-2" class="tray-slot" data-slot="2" role="button" tabindex="0" aria-label="Khối số 3"></div>
+        </div>
+        <p class="stage-hint">Kéo thả khối hoặc nhấn phím <kbd>1</kbd>–<kbd>3</kbd> · Hết nước đi → Trả lời lý thuyết Vi mô (Ch. 1–14) để Hồi sinh</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Floating Pointer Drag Ghost -->
+  <div id="drag-ghost" class="drag-ghost" aria-hidden="true" hidden></div>
+
+  <!-- Game Over Bilingual Microeconomics Quiz Modal -->
+  <div id="quiz-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="quiz-stem-vi" hidden>
+    <div id="quiz-card" class="modal-card quiz-card" data-lang-mode="both">
+      <div class="quiz-header">
+        <div class="quiz-header-copy">
+          <p id="quiz-status-kicker" class="quiz-kicker">HẾT NƯỚC ĐI · THỬ THÁCH VI MÔ</p>
+          <p id="quiz-run-summary" class="quiz-run-summary">Trả lời đúng để Hồi sinh và dọn vùng bảng dày nhất</p>
+        </div>
+
+        <div class="lang-segmented" role="group" aria-label="Chế độ ngôn ngữ">
+          <button type="button" class="lang-btn is-active" data-lang="both" aria-pressed="true">Song ngữ</button>
+          <button type="button" class="lang-btn" data-lang="vi" aria-pressed="false">VI</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+
+      <div class="quiz-meta">
+        <span id="quiz-chapter-badge" class="chapter-badge">Ch. 1</span>
+        <span id="quiz-topic-tag" class="topic-tag">Lý thuyết Kinh tế vi mô</span>
+      </div>
+
+      <div class="quiz-stems">
+        <h2 id="quiz-stem-vi" class="quiz-stem-vi lang-vi"></h2>
+        <p id="quiz-stem-en" class="quiz-stem-en lang-en"></p>
+      </div>
+
+      <div id="quiz-options" class="quiz-options" role="list">
+        <button type="button" class="quiz-option" data-index="0">
+          <span class="opt-letter">A</span>
+          <span class="opt-vi lang-vi"></span>
+          <span class="opt-en lang-en"></span>
+        </button>
+        <button type="button" class="quiz-option" data-index="1">
+          <span class="opt-letter">B</span>
+          <span class="opt-vi lang-vi"></span>
+          <span class="opt-en lang-en"></span>
+        </button>
+        <button type="button" class="quiz-option" data-index="2">
+          <span class="opt-letter">C</span>
+          <span class="opt-vi lang-vi"></span>
+          <span class="opt-en lang-en"></span>
+        </button>
+        <button type="button" class="quiz-option" data-index="3">
+          <span class="opt-letter">D</span>
+          <span class="opt-vi lang-vi"></span>
+          <span class="opt-en lang-en"></span>
+        </button>
+      </div>
+
+      <div id="quiz-feedback" class="quiz-feedback" hidden>
+        <p id="quiz-verdict" class="quiz-verdict"></p>
+        <p id="quiz-exp-vi" class="quiz-exp-vi lang-vi"></p>
+        <p id="quiz-exp-en" class="quiz-exp-en lang-en"></p>
+      </div>
+
+      <div id="quiz-actions" class="quiz-actions" hidden>
+        <button type="button" id="btn-quiz-revive" class="btn btn-primary">Hồi sinh &amp; dọn bảng · Revive</button>
+        <button type="button" id="btn-quiz-practice" class="btn btn-secondary">Luyện thêm câu · Practice</button>
+        <button type="button" id="btn-quiz-newgame" class="btn btn-ghost">Chơi ván mới · New Game</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chapter Scope Selector Modal -->
+  <div id="scope-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="scope-modal-title" hidden>
+    <div class="modal-card scope-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="scope-modal-title" class="modal-title">Phạm vi ôn tập · Ch. 1–14</h2>
+          <p class="modal-subtitle">100% câu hỏi thuần lý thuyết Kinh tế vi mô (Mankiw · không tính toán)</p>
+        </div>
+        <button type="button" id="btn-scope-close" class="icon-close-btn" aria-label="Đóng chọn phạm vi">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="scope-section">
+        <p class="section-kicker">Nhóm chương nhanh · Presets</p>
+        <div id="scope-presets" class="scope-presets"></div>
+      </div>
+
+      <div class="scope-section">
+        <p class="section-kicker">Chọn từng chương · Chapters 1–14</p>
+        <div id="scope-chapters" class="scope-chapters"></div>
+      </div>
+
+      <div class="scope-footer">
+        <span id="scope-question-count" class="scope-count">65 câu hỏi thuần lý thuyết</span>
+        <span class="scope-note">Tự động lưu</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Study Journal Slide-Over Drawer -->
+  <div id="journal-drawer" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="journal-title" hidden>
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h2 id="journal-title" class="modal-title">Sổ tay Kinh tế Vi mô</h2>
+          <p class="modal-subtitle">Tiến độ thuần lý thuyết · Ch. 1–14</p>
+        </div>
+        <button type="button" id="btn-journal-close" class="icon-close-btn" aria-label="Đóng sổ tay">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="kpi-grid" aria-label="Thống kê tổng quan">
+          <div class="kpi-card">
+            <span class="kpi-label">Đã trả lời</span>
+            <span id="stat-answered" class="kpi-value">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Chính xác</span>
+            <span id="stat-accuracy" class="kpi-value">—%</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Chuỗi đúng</span>
+            <span id="stat-streak" class="kpi-value">0</span>
+          </div>
+        </div>
+
+        <section class="drawer-section">
+          <h3 class="section-kicker">Mức độ nắm vững theo chương</h3>
+          <div id="journal-chapters" class="journal-chapters"></div>
+        </section>
+
+        <section class="drawer-section">
+          <h3 class="section-kicker">Câu sai cần ôn lại · Missed Theory</h3>
+          <div id="journal-mistakes" class="journal-mistakes"></div>
+        </section>
+      </div>
+
+      <div class="drawer-footer">
+        <button type="button" id="btn-reset-stats" class="btn btn-danger-outline">Đặt lại thống kê · Reset</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Classic non-module scripts in exact order for file:// & http:// compatibility -->
+  <script defer src="js/questions.js"></script>
+  <script defer src="js/sound.js"></script>
+  <script defer src="js/engine.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

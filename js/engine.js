@@ -1,0 +1,750 @@
+(function (root) {
+  'use strict';
+
+  root.MicroBlast = root.MicroBlast || {};
+
+  var BOARD_SIZE = 8;
+
+  var COLORS = [
+    'terracotta',
+    'ochre',
+    'sage',
+    'slate',
+    'fig',
+    'sienna',
+    'teal'
+  ];
+
+  function defineShape(id, cells, tier, weight) {
+    var maxR = 0;
+    var maxC = 0;
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i][0] > maxR) maxR = cells[i][0];
+      if (cells[i][1] > maxC) maxC = cells[i][1];
+    }
+    return {
+      id: id,
+      cells: cells,
+      rows: maxR + 1,
+      cols: maxC + 1,
+      tier: tier,
+      weight: weight
+    };
+  }
+
+  // Authentic full Block Blast polyomino library (no rotation)
+  var SHAPES = [
+    // --- Small ---
+    defineShape('1x1', [[0, 0]], 'small', 0.35),
+    defineShape('1x2', [[0, 0], [0, 1]], 'small', 1.0),
+    defineShape('2x1', [[0, 0], [1, 0]], 'small', 1.0),
+    defineShape('1x3', [[0, 0], [0, 1], [0, 2]], 'small', 1.15),
+    defineShape('3x1', [[0, 0], [1, 0], [2, 0]], 'small', 1.15),
+    defineShape('2x2', [[0, 0], [0, 1], [1, 0], [1, 1]], 'small', 1.25),
+    // 3-cell corner Ls (4 orientations)
+    defineShape('l3_tl', [[0, 0], [0, 1], [1, 0]], 'small', 0.9),
+    defineShape('l3_tr', [[0, 0], [0, 1], [1, 1]], 'small', 0.9),
+    defineShape('l3_bl', [[0, 0], [1, 0], [1, 1]], 'small', 0.9),
+    defineShape('l3_br', [[0, 1], [1, 0], [1, 1]], 'small', 0.9),
+    // 2-cell diagonals (2 orientations)
+    defineShape('diag2_dr', [[0, 0], [1, 1]], 'small', 0.55),
+    defineShape('diag2_dl', [[0, 1], [1, 0]], 'small', 0.55),
+
+    // --- Medium ---
+    defineShape('1x4', [[0, 0], [0, 1], [0, 2], [0, 3]], 'medium', 1.05),
+    defineShape('4x1', [[0, 0], [1, 0], [2, 0], [3, 0]], 'medium', 1.05),
+    defineShape('2x3', [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]], 'medium', 0.9),
+    defineShape('3x2', [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]], 'medium', 0.9),
+    // T (4 orientations)
+    defineShape('t_down', [[0, 0], [0, 1], [0, 2], [1, 1]], 'medium', 0.85),
+    defineShape('t_up', [[0, 1], [1, 0], [1, 1], [1, 2]], 'medium', 0.85),
+    defineShape('t_right', [[0, 0], [1, 0], [2, 0], [1, 1]], 'medium', 0.85),
+    defineShape('t_left', [[0, 1], [1, 0], [1, 1], [2, 1]], 'medium', 0.85),
+    // 4-cell L & J (8 orientations)
+    defineShape('l4_v1', [[0, 0], [1, 0], [2, 0], [2, 1]], 'medium', 0.75),
+    defineShape('l4_v2', [[0, 1], [1, 1], [2, 1], [2, 0]], 'medium', 0.75),
+    defineShape('l4_v3', [[0, 0], [0, 1], [1, 0], [2, 0]], 'medium', 0.75),
+    defineShape('l4_v4', [[0, 0], [0, 1], [1, 1], [2, 1]], 'medium', 0.75),
+    defineShape('l4_h1', [[0, 0], [1, 0], [1, 1], [1, 2]], 'medium', 0.75),
+    defineShape('l4_h2', [[0, 2], [1, 0], [1, 1], [1, 2]], 'medium', 0.75),
+    defineShape('l4_h3', [[0, 0], [0, 1], [0, 2], [1, 0]], 'medium', 0.75),
+    defineShape('l4_h4', [[0, 0], [0, 1], [0, 2], [1, 2]], 'medium', 0.75),
+    // S & Z (4 orientations)
+    defineShape('s_h', [[0, 1], [0, 2], [1, 0], [1, 1]], 'medium', 0.7),
+    defineShape('z_h', [[0, 0], [0, 1], [1, 1], [1, 2]], 'medium', 0.7),
+    defineShape('s_v', [[0, 0], [1, 0], [1, 1], [2, 1]], 'medium', 0.7),
+    defineShape('z_v', [[0, 1], [1, 0], [1, 1], [2, 0]], 'medium', 0.7),
+
+    // --- Large ---
+    defineShape('1x5', [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]], 'large', 0.85),
+    defineShape('5x1', [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]], 'large', 0.85),
+    defineShape('3x3', [
+      [0, 0], [0, 1], [0, 2],
+      [1, 0], [1, 1], [1, 2],
+      [2, 0], [2, 1], [2, 2]
+    ], 'large', 0.8),
+    // 5-cell big corner Ls (4 orientations)
+    defineShape('l5_tl', [[0, 0], [0, 1], [0, 2], [1, 0], [2, 0]], 'large', 0.65),
+    defineShape('l5_tr', [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]], 'large', 0.65),
+    defineShape('l5_bl', [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2]], 'large', 0.65),
+    defineShape('l5_br', [[0, 2], [1, 2], [2, 0], [2, 1], [2, 2]], 'large', 0.65)
+  ];
+
+  var SHAPE_MAP = {};
+  for (var si = 0; si < SHAPES.length; si++) {
+    SHAPE_MAP[SHAPES[si].id] = SHAPES[si];
+  }
+
+  var uidCounter = 0;
+
+  function createEmptyBoard() {
+    var board = [];
+    for (var r = 0; r < BOARD_SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < BOARD_SIZE; c++) {
+        row.push(null);
+      }
+      board.push(row);
+    }
+    return board;
+  }
+
+  function cloneBoard(board) {
+    var copy = new Array(BOARD_SIZE);
+    for (var r = 0; r < BOARD_SIZE; r++) {
+      copy[r] = board[r].slice();
+    }
+    return copy;
+  }
+
+  function canPlace(board, piece, row, col) {
+    if (!board || !piece || !piece.cells) return false;
+    if (typeof row !== 'number' || typeof col !== 'number') return false;
+    if ((row | 0) !== row || (col | 0) !== col) return false;
+
+    var cells = piece.cells;
+    for (var i = 0; i < cells.length; i++) {
+      var r = row + cells[i][0];
+      var c = col + cells[i][1];
+      if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) {
+        return false;
+      }
+      if (board[r][c] !== null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasValidPlacement(board, piece) {
+    if (!board || !piece || !piece.cells) return false;
+    var maxRow = BOARD_SIZE - (piece.rows || 1);
+    var maxCol = BOARD_SIZE - (piece.cols || 1);
+    for (var r = 0; r <= maxRow; r++) {
+      for (var c = 0; c <= maxCol; c++) {
+        if (canPlace(board, piece, r, c)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function hasAnyValidMove(board, tray) {
+    if (!board || !Array.isArray(tray)) return false;
+    for (var i = 0; i < tray.length; i++) {
+      if (tray[i] && hasValidPlacement(board, tray[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function simulatePlaceAndClear(board, piece, row, col) {
+    var next = cloneBoard(board);
+    var cells = piece.cells;
+    var fill = piece.color || 'terracotta';
+    for (var i = 0; i < cells.length; i++) {
+      next[row + cells[i][0]][col + cells[i][1]] = fill;
+    }
+
+    var fullRows = [];
+    var fullCols = [];
+    var r, c, full;
+
+    for (r = 0; r < BOARD_SIZE; r++) {
+      full = true;
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (next[r][c] === null) {
+          full = false;
+          break;
+        }
+      }
+      if (full) fullRows.push(r);
+    }
+
+    for (c = 0; c < BOARD_SIZE; c++) {
+      full = true;
+      for (r = 0; r < BOARD_SIZE; r++) {
+        if (next[r][c] === null) {
+          full = false;
+          break;
+        }
+      }
+      if (full) fullCols.push(c);
+    }
+
+    for (var ri = 0; ri < fullRows.length; ri++) {
+      var rr = fullRows[ri];
+      for (c = 0; c < BOARD_SIZE; c++) {
+        next[rr][c] = null;
+      }
+    }
+    for (var ci = 0; ci < fullCols.length; ci++) {
+      var cc = fullCols[ci];
+      for (r = 0; r < BOARD_SIZE; r++) {
+        next[r][cc] = null;
+      }
+    }
+
+    return {
+      board: next,
+      cleared: fullRows.length + fullCols.length
+    };
+  }
+
+  function getCandidatePlacements(board, piece) {
+    var clearing = [];
+    var regular = [];
+    var maxRow = BOARD_SIZE - (piece.rows || 1);
+    var maxCol = BOARD_SIZE - (piece.cols || 1);
+
+    for (var r = 0; r <= maxRow; r++) {
+      for (var c = 0; c <= maxCol; c++) {
+        if (!canPlace(board, piece, r, c)) continue;
+        // Quick check whether this placement completes at least one row or col
+        var sim = simulatePlaceAndClear(board, piece, r, c);
+        if (sim.cleared > 0) {
+          clearing.push({ r: r, c: c, board: sim.board, cleared: sim.cleared });
+        } else {
+          regular.push({ r: r, c: c, board: sim.board, cleared: 0 });
+        }
+      }
+    }
+
+    if (clearing.length > 1) {
+      clearing.sort(function (a, b) { return b.cleared - a.cleared; });
+    }
+    return clearing.concat(regular);
+  }
+
+  function canPlaceAllInSomeOrder(board, pieces) {
+    var list = [];
+    if (Array.isArray(pieces)) {
+      for (var i = 0; i < pieces.length; i++) {
+        if (pieces[i]) list.push(pieces[i]);
+      }
+    }
+    if (list.length === 0) return true;
+    if (list.length === 1) return hasValidPlacement(board, list[0]);
+
+    var budget = { remaining: 900 };
+
+    function dfs(curBoard, rem) {
+      if (rem.length === 0) return true;
+      if (rem.length === 1) return hasValidPlacement(curBoard, rem[0]);
+      if (budget.remaining <= 0) return false;
+
+      // Try placing each distinct shape in `rem` next
+      var seenShape = {};
+      for (var idx = 0; idx < rem.length; idx++) {
+        var piece = rem[idx];
+        var key = piece.shapeId || piece.id || String(idx);
+        if (seenShape[key]) continue;
+        seenShape[key] = true;
+
+        var candidates = getCandidatePlacements(curBoard, piece);
+        if (candidates.length === 0) continue;
+
+        var nextRem = [];
+        for (var j = 0; j < rem.length; j++) {
+          if (j !== idx) nextRem.push(rem[j]);
+        }
+
+        for (var k = 0; k < candidates.length; k++) {
+          budget.remaining--;
+          if (budget.remaining <= 0) return false;
+          if (dfs(candidates[k].board, nextRem)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    return dfs(board, list);
+  }
+
+  function getShapeWeightForScore(shape, score) {
+    var s = Number(score) || 0;
+    if (shape.tier === 'large') {
+      if (s < 180) return shape.weight * 0.48;
+      if (s < 550) return shape.weight * 0.78;
+      return shape.weight;
+    }
+    if (shape.tier === 'small') {
+      if (s < 180) return shape.weight * 1.18;
+      return shape.weight;
+    }
+    return shape.weight;
+  }
+
+  function pickWeightedShape(score, allowLarge) {
+    var total = 0;
+    var weights = new Array(SHAPES.length);
+    for (var i = 0; i < SHAPES.length; i++) {
+      var sh = SHAPES[i];
+      var w = (!allowLarge && sh.tier === 'large') ? 0 : getShapeWeightForScore(sh, score);
+      weights[i] = w;
+      total += w;
+    }
+    var r = Math.random() * total;
+    for (var j = 0; j < SHAPES.length; j++) {
+      r -= weights[j];
+      if (r <= 0) return SHAPES[j];
+    }
+    return SHAPES[0];
+  }
+
+  function makePieceFromShape(shape, color) {
+    uidCounter++;
+    var clonedCells = [];
+    for (var i = 0; i < shape.cells.length; i++) {
+      clonedCells.push([shape.cells[i][0], shape.cells[i][1]]);
+    }
+    return {
+      uid: 'p_' + uidCounter + '_' + Math.random().toString(36).slice(2, 6),
+      shapeId: shape.id,
+      cells: clonedCells,
+      rows: shape.rows,
+      cols: shape.cols,
+      color: color
+    };
+  }
+
+  function pickTrioColors() {
+    var pool = COLORS.slice();
+    // Fisher-Yates shuffle partial
+    for (var i = pool.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    return [pool[0], pool[1], pool[2]];
+  }
+
+  function drawCandidateTrio(score) {
+    var s = Number(score) || 0;
+    var maxLarge = s < 550 ? 1 : 2;
+    var shapes = [];
+    var largeCount = 0;
+
+    for (var i = 0; i < 3; i++) {
+      var sh = pickWeightedShape(s, largeCount < maxLarge);
+      // Avoid 3 identical shapes in one tray
+      if (i === 2 && shapes[0].id === shapes[1].id && sh.id === shapes[0].id) {
+        var guard = 0;
+        while (sh.id === shapes[0].id && guard < 12) {
+          sh = pickWeightedShape(s, largeCount < maxLarge);
+          guard++;
+        }
+      }
+      if (sh.tier === 'large') largeCount++;
+      shapes.push(sh);
+    }
+
+    var colors = pickTrioColors();
+    return [
+      makePieceFromShape(shapes[0], colors[0]),
+      makePieceFromShape(shapes[1], colors[1]),
+      makePieceFromShape(shapes[2], colors[2])
+    ];
+  }
+
+  function countImmediatelyPlaceable(board, trio) {
+    var count = 0;
+    for (var i = 0; i < trio.length; i++) {
+      if (hasValidPlacement(board, trio[i])) count++;
+    }
+    return count;
+  }
+
+  function generateTray(board, score) {
+    var s = Number(score) || 0;
+    var attempt, trio;
+
+    // Pass 1: Up to 45 attempts for a trio where all 3 can be placed in some order
+    for (attempt = 0; attempt < 45; attempt++) {
+      trio = drawCandidateTrio(s);
+      if (canPlaceAllInSomeOrder(board, trio)) {
+        return trio;
+      }
+    }
+
+    // Pass 2: Fallback up to 25 attempts where at least 1-2 pieces are immediately placeable
+    var bestFallback = null;
+    var bestCount = 0;
+    for (attempt = 0; attempt < 25; attempt++) {
+      trio = drawCandidateTrio(s);
+      var placeable = countImmediatelyPlaceable(board, trio);
+      if (placeable >= 2) {
+        return trio;
+      }
+      if (placeable > bestCount) {
+        bestCount = placeable;
+        bestFallback = trio;
+      }
+    }
+    if (bestFallback && bestCount >= 1) {
+      return bestFallback;
+    }
+
+    // Pass 3: Final weighted draw so genuine Game Over occurs naturally when packed
+    return drawCandidateTrio(s);
+  }
+
+  function previewPlacement(board, piece, row, col) {
+    if (!canPlace(board, piece, row, col)) {
+      return {
+        valid: false,
+        cells: [],
+        clearRows: [],
+        clearCols: [],
+        clearCells: []
+      };
+    }
+
+    var placedCells = [];
+    var placedMap = {};
+    for (var i = 0; i < piece.cells.length; i++) {
+      var pr = row + piece.cells[i][0];
+      var pc = col + piece.cells[i][1];
+      placedCells.push({ row: pr, col: pc });
+      placedMap[pr + ',' + pc] = true;
+    }
+
+    var clearRows = [];
+    var clearCols = [];
+    var r, c, full;
+
+    for (r = 0; r < BOARD_SIZE; r++) {
+      full = true;
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (board[r][c] === null && !placedMap[r + ',' + c]) {
+          full = false;
+          break;
+        }
+      }
+      if (full) clearRows.push(r);
+    }
+
+    for (c = 0; c < BOARD_SIZE; c++) {
+      full = true;
+      for (r = 0; r < BOARD_SIZE; r++) {
+        if (board[r][c] === null && !placedMap[r + ',' + c]) {
+          full = false;
+          break;
+        }
+      }
+      if (full) clearCols.push(c);
+    }
+
+    var clearCells = [];
+    var seen = {};
+    for (var ri = 0; ri < clearRows.length; ri++) {
+      var rr = clearRows[ri];
+      for (c = 0; c < BOARD_SIZE; c++) {
+        var rk = rr + ',' + c;
+        if (!seen[rk]) {
+          seen[rk] = true;
+          clearCells.push({ row: rr, col: c });
+        }
+      }
+    }
+    for (var ci = 0; ci < clearCols.length; ci++) {
+      var cc = clearCols[ci];
+      for (r = 0; r < BOARD_SIZE; r++) {
+        var ck = r + ',' + cc;
+        if (!seen[ck]) {
+          seen[ck] = true;
+          clearCells.push({ row: r, col: cc });
+        }
+      }
+    }
+
+    return {
+      valid: true,
+      cells: placedCells,
+      clearRows: clearRows,
+      clearCols: clearCols,
+      clearCells: clearCells
+    };
+  }
+
+  function applyMove(board, piece, row, col, combo, movesSinceClear) {
+    var curCombo = Number(combo) || 0;
+    var curMoves = Number(movesSinceClear) || 0;
+
+    if (!canPlace(board, piece, row, col)) {
+      return {
+        valid: false,
+        board: board,
+        placedCells: [],
+        clearRows: [],
+        clearCols: [],
+        clearedCells: [],
+        lineCount: 0,
+        allClear: false,
+        nextCombo: curCombo,
+        nextMovesSinceClear: curMoves,
+        placePoints: 0,
+        clearPoints: 0,
+        allClearPoints: 0,
+        totalPoints: 0
+      };
+    }
+
+    var nextBoard = cloneBoard(board);
+    var placedCells = [];
+    var fill = piece.color || COLORS[0];
+
+    for (var i = 0; i < piece.cells.length; i++) {
+      var pr = row + piece.cells[i][0];
+      var pc = col + piece.cells[i][1];
+      nextBoard[pr][pc] = fill;
+      placedCells.push({ row: pr, col: pc });
+    }
+
+    var clearRows = [];
+    var clearCols = [];
+    var r, c, full;
+
+    for (r = 0; r < BOARD_SIZE; r++) {
+      full = true;
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (nextBoard[r][c] === null) {
+          full = false;
+          break;
+        }
+      }
+      if (full) clearRows.push(r);
+    }
+
+    for (c = 0; c < BOARD_SIZE; c++) {
+      full = true;
+      for (r = 0; r < BOARD_SIZE; r++) {
+        if (nextBoard[r][c] === null) {
+          full = false;
+          break;
+        }
+      }
+      if (full) clearCols.push(c);
+    }
+
+    var clearedCells = [];
+    var seen = {};
+    for (var ri = 0; ri < clearRows.length; ri++) {
+      var rr = clearRows[ri];
+      for (c = 0; c < BOARD_SIZE; c++) {
+        var rk = rr + ',' + c;
+        if (!seen[rk]) {
+          seen[rk] = true;
+          clearedCells.push({ row: rr, col: c, color: nextBoard[rr][c] });
+        }
+      }
+    }
+    for (var ci = 0; ci < clearCols.length; ci++) {
+      var cc = clearCols[ci];
+      for (r = 0; r < BOARD_SIZE; r++) {
+        var ck = r + ',' + cc;
+        if (!seen[ck]) {
+          seen[ck] = true;
+          clearedCells.push({ row: r, col: cc, color: nextBoard[r][cc] });
+        }
+      }
+    }
+
+    for (var k = 0; k < clearedCells.length; k++) {
+      nextBoard[clearedCells[k].row][clearedCells[k].col] = null;
+    }
+
+    var lineCount = clearRows.length + clearCols.length;
+    var nextCombo;
+    var nextMovesSinceClear;
+
+    if (lineCount > 0) {
+      nextCombo = curMoves <= 3 ? curCombo + 1 : 1;
+      nextMovesSinceClear = 0;
+    } else {
+      nextMovesSinceClear = curMoves + 1;
+      nextCombo = nextMovesSinceClear >= 3 ? 0 : curCombo;
+    }
+
+    var placePoints = piece.cells.length;
+    var clearPoints = lineCount > 0
+      ? Math.round(10 * (lineCount * (lineCount + 1) / 2) * (1 + (nextCombo - 1) * 0.5))
+      : 0;
+
+    var allClear = false;
+    var allClearPoints = 0;
+    if (lineCount > 0) {
+      allClear = true;
+      for (r = 0; r < BOARD_SIZE && allClear; r++) {
+        for (c = 0; c < BOARD_SIZE; c++) {
+          if (nextBoard[r][c] !== null) {
+            allClear = false;
+            break;
+          }
+        }
+      }
+      if (allClear) {
+        allClearPoints = 300;
+      }
+    }
+
+    var totalPoints = placePoints + clearPoints + allClearPoints;
+
+    return {
+      valid: true,
+      board: nextBoard,
+      placedCells: placedCells,
+      clearRows: clearRows,
+      clearCols: clearCols,
+      clearedCells: clearedCells,
+      lineCount: lineCount,
+      allClear: allClear,
+      nextCombo: nextCombo,
+      nextMovesSinceClear: nextMovesSinceClear,
+      placePoints: placePoints,
+      clearPoints: clearPoints,
+      allClearPoints: allClearPoints,
+      totalPoints: totalPoints
+    };
+  }
+
+  function reviveBoard(board) {
+    var nextBoard = cloneBoard(board);
+    var r, c;
+
+    // Strategy A: Densest 4x4 subgrid (tie-breaker: closer to board center (2,2))
+    var bestBox = { r0: 2, c0: 2, count: -1, dist: 999 };
+    for (var r0 = 0; r0 <= BOARD_SIZE - 4; r0++) {
+      for (var c0 = 0; c0 <= BOARD_SIZE - 4; c0++) {
+        var cnt = 0;
+        for (r = r0; r < r0 + 4; r++) {
+          for (c = c0; c < c0 + 4; c++) {
+            if (nextBoard[r][c] !== null) cnt++;
+          }
+        }
+        var dist = Math.abs(r0 - 2) + Math.abs(c0 - 2);
+        if (cnt > bestBox.count || (cnt === bestBox.count && dist < bestBox.dist)) {
+          bestBox = { r0: r0, c0: c0, count: cnt, dist: dist };
+        }
+      }
+    }
+
+    var boxCells = [];
+    for (r = bestBox.r0; r < bestBox.r0 + 4; r++) {
+      for (c = bestBox.c0; c < bestBox.c0 + 4; c++) {
+        if (nextBoard[r][c] !== null) {
+          boxCells.push({ row: r, col: c, color: nextBoard[r][c] });
+        }
+      }
+    }
+
+    // Strategy B: 2 fullest rows + 2 fullest columns
+    var rowCounts = [];
+    var colCounts = [];
+    for (r = 0; r < BOARD_SIZE; r++) {
+      var rc = 0;
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (nextBoard[r][c] !== null) rc++;
+      }
+      rowCounts.push({ idx: r, count: rc, dist: Math.abs(r - 3.5) });
+    }
+    for (c = 0; c < BOARD_SIZE; c++) {
+      var cc = 0;
+      for (r = 0; r < BOARD_SIZE; r++) {
+        if (nextBoard[r][c] !== null) cc++;
+      }
+      colCounts.push({ idx: c, count: cc, dist: Math.abs(c - 3.5) });
+    }
+
+    rowCounts.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.dist - b.dist;
+    });
+    colCounts.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.dist - b.dist;
+    });
+
+    var topRows = [rowCounts[0].idx, rowCounts[1].idx];
+    var topCols = [colCounts[0].idx, colCounts[1].idx];
+    var crossCells = [];
+    var seen = {};
+
+    for (var ri = 0; ri < topRows.length; ri++) {
+      var rr = topRows[ri];
+      for (c = 0; c < BOARD_SIZE; c++) {
+        if (nextBoard[rr][c] !== null) {
+          var rk = rr + ',' + c;
+          if (!seen[rk]) {
+            seen[rk] = true;
+            crossCells.push({ row: rr, col: c, color: nextBoard[rr][c] });
+          }
+        }
+      }
+    }
+    for (var ci = 0; ci < topCols.length; ci++) {
+      var colIdx = topCols[ci];
+      for (r = 0; r < BOARD_SIZE; r++) {
+        if (nextBoard[r][colIdx] !== null) {
+          var ck = r + ',' + colIdx;
+          if (!seen[ck]) {
+            seen[ck] = true;
+            crossCells.push({ row: r, col: colIdx, color: nextBoard[r][colIdx] });
+          }
+        }
+      }
+    }
+
+    var chosenCells = crossCells.length > boxCells.length ? crossCells : boxCells;
+    for (var k = 0; k < chosenCells.length; k++) {
+      nextBoard[chosenCells[k].row][chosenCells[k].col] = null;
+    }
+
+    return {
+      board: nextBoard,
+      clearedCells: chosenCells
+    };
+  }
+
+  root.MicroBlast.Engine = {
+    BOARD_SIZE: BOARD_SIZE,
+    COLORS: COLORS,
+    SHAPES: SHAPES,
+    SHAPE_MAP: SHAPE_MAP,
+    createEmptyBoard: createEmptyBoard,
+    cloneBoard: cloneBoard,
+    canPlace: canPlace,
+    hasValidPlacement: hasValidPlacement,
+    hasAnyValidMove: hasAnyValidMove,
+    canPlaceAllInSomeOrder: canPlaceAllInSomeOrder,
+    generateTray: generateTray,
+    previewPlacement: previewPlacement,
+    applyMove: applyMove,
+    reviveBoard: reviveBoard
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
