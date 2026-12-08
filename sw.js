@@ -1,19 +1,19 @@
-const CACHE_VERSION = 'micro-blast-v3';
+const CACHE_VERSION = 'micro-blast-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './styles.css?v=3',
+  './styles.css?v=4',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=3',
+  './manifest.webmanifest?v=4',
   './js/questions.js',
   './js/sound.js',
   './js/engine.js',
   './js/app.js',
   './icons/icon-180.png',
-  './icons/icon-180.png?v=3',
-  './icons/icon-192.png?v=3',
-  './icons/icon-512.png?v=3'
+  './icons/icon-180.png?v=4',
+  './icons/icon-192.png?v=4',
+  './icons/icon-512.png?v=4'
 ];
 
 self.addEventListener('install', (event) => {
@@ -40,7 +40,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Network-first with cache fallback for same-origin app assets so updates load immediately when online
+  // Network-first with cache fallback for same-origin app assets
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(request)

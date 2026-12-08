@@ -497,6 +497,30 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   animation: combo-pill-pop 320ms cubic-bezier(0.22, 1.3, 0.36, 1);
 }
 
+.combo-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 3px;
+}
+
+.combo-pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.25;
+}
+
+.combo-pip.is-lit {
+  opacity: 0.95;
+}
+
+.combo-pill.is-expiring .combo-pip.is-warning {
+  opacity: 0.9;
+  animation: will-clear-opacity 420ms ease-in-out infinite alternate;
+}
+
 .combo-pill.is-hidden {
   opacity: 0;
   transform: scale(0.86);
@@ -697,7 +721,7 @@ html[data-theme="dark"] .board-container,
 .board-cell.preview-sienna     { --p-rgb: var(--tile-sienna-rgb); }
 .board-cell.preview-teal       { --p-rgb: var(--tile-teal-rgb); }
 
-/* Telegraph: Row / Column Ready to Clear (pure opacity pulse — zero paint filter!) */
+/* Telegraph: Row / Column Ready to Clear — lights up in dragged piece's color (pure opacity pulse) */
 .board-cell.is-will-clear {
   z-index: 2;
 }
@@ -707,11 +731,12 @@ html[data-theme="dark"] .board-container,
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid rgba(255, 248, 232, 0.92);
-  background: rgba(255, 246, 224, 0.26);
+  border: 2px solid rgba(var(--p-rgb, 255, 248, 232), 0.96);
+  background: rgba(var(--p-rgb, 255, 246, 224), 0.34);
+  box-shadow: inset 0 0 0 1px rgba(255, 252, 245, 0.42);
   pointer-events: none;
   will-change: opacity;
-  animation: will-clear-opacity 480ms ease-in-out infinite alternate;
+  animation: will-clear-opacity 440ms ease-in-out infinite alternate;
 }
 
 /* Just Placed Elastic Ceramic Thock (transform-only GPU animation) */

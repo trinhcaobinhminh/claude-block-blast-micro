@@ -74,6 +74,9 @@
     defineShape('z_h', [[0, 0], [0, 1], [1, 1], [1, 2]], 'medium', 0.7),
     defineShape('s_v', [[0, 0], [1, 0], [1, 1], [2, 1]], 'medium', 0.7),
     defineShape('z_v', [[0, 1], [1, 0], [1, 1], [2, 0]], 'medium', 0.7),
+    // 3-cell diagonals (2 orientations, authentic Block Blast regular shapes)
+    defineShape('diag3_dr', [[0, 0], [1, 1], [2, 2]], 'medium', 0.36),
+    defineShape('diag3_dl', [[0, 2], [1, 1], [2, 0]], 'medium', 0.36),
 
     // --- Large ---
     defineShape('1x5', [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]], 'large', 0.85),
@@ -238,7 +241,7 @@
     return clearing.concat(regular);
   }
 
-  function canPlaceAllInSomeOrder(board, pieces) {
+  function canPlaceAllInSomeOrder(board, pieces, requireClear) {
     var list = [];
     if (Array.isArray(pieces)) {
       for (var i = 0; i < pieces.length; i++) {
@@ -246,13 +249,21 @@
       }
     }
     if (list.length === 0) return true;
-    if (list.length === 1) return hasValidPlacement(board, list[0]);
+    if (list.length === 1) {
+      if (!requireClear) return hasValidPlacement(board, list[0]);
+      var singleCands = getCandidatePlacements(board, list[0]);
+      return singleCands.length > 0 && singleCands[0].cleared > 0;
+    }
 
-    var budget = { remaining: 900 };
+    var budget = { remaining: 2400 };
 
-    function dfs(curBoard, rem) {
-      if (rem.length === 0) return true;
-      if (rem.length === 1) return hasValidPlacement(curBoard, rem[0]);
+    function dfs(curBoard, rem, hadClear) {
+      if (rem.length === 0) return !requireClear || hadClear;
+      if (rem.length === 1) {
+        if (!requireClear || hadClear) return hasValidPlacement(curBoard, rem[0]);
+        var lastCands = getCandidatePlacements(curBoard, rem[0]);
+        return lastCands.length > 0 && lastCands[0].cleared > 0;
+      }
       if (budget.remaining <= 0) return false;
 
       // Try placing each distinct shape in `rem` next
@@ -274,7 +285,7 @@
         for (var k = 0; k < candidates.length; k++) {
           budget.remaining--;
           if (budget.remaining <= 0) return false;
-          if (dfs(candidates[k].board, nextRem)) {
+          if (dfs(candidates[k].board, nextRem, hadClear || candidates[k].cleared > 0)) {
             return true;
           }
         }
@@ -282,18 +293,20 @@
       return false;
     }
 
-    return dfs(board, list);
+    return dfs(board, list, false);
   }
 
   function getShapeWeightForScore(shape, score) {
     var s = Number(score) || 0;
     if (shape.tier === 'large') {
-      if (s < 180) return shape.weight * 0.48;
-      if (s < 550) return shape.weight * 0.78;
-      return shape.weight;
+      if (s < 350) return shape.weight * 0.42;
+      if (s < 1500) return shape.weight * 0.72;
+      if (s < 5000) return shape.weight;
+      return shape.weight * 1.22;
     }
     if (shape.tier === 'small') {
-      if (s < 180) return shape.weight * 1.18;
+      if (s < 350) return shape.weight * 1.2;
+      if (s >= 5000) return shape.weight * 0.88;
       return shape.weight;
     }
     return shape.weight;
@@ -334,7 +347,6 @@
 
   function pickTrioColors() {
     var pool = COLORS.slice();
-    // Fisher-Yates shuffle partial
     for (var i = pool.length - 1; i > 0; i--) {
       var j = Math.floor(Math.random() * (i + 1));
       var tmp = pool[i];
@@ -346,7 +358,7 @@
 
   function drawCandidateTrio(score) {
     var s = Number(score) || 0;
-    var maxLarge = s < 550 ? 1 : 2;
+    var maxLarge = s < 1500 ? 1 : 2;
     var shapes = [];
     var largeCount = 0;
 
@@ -372,6 +384,16 @@
     ];
   }
 
+  function countOccupiedCells(board) {
+    var count = 0;
+    for (var r = 0; r < BOARD_SIZE; r++) {
+      for (var c = 0; c < BOARD_SIZE; c++) {
+        if (board[r][c] !== null) count++;
+      }
+    }
+    return count;
+  }
+
   function countImmediatelyPlaceable(board, trio) {
     var count = 0;
     for (var i = 0; i < trio.length; i++) {
@@ -382,12 +404,24 @@
 
   function generateTray(board, score) {
     var s = Number(score) || 0;
+    var occupied = countOccupiedCells(board);
+    var crowded = occupied >= 34;
     var attempt, trio;
 
-    // Pass 1: Up to 45 attempts for a trio where all 3 can be placed in some order
+    // Pass 1a: When board > 52% full, prioritize a 3-piece solvable trio that enables at least 1 line clear
+    if (crowded) {
+      for (attempt = 0; attempt < 24; attempt++) {
+        trio = drawCandidateTrio(s);
+        if (canPlaceAllInSomeOrder(board, trio, true)) {
+          return trio;
+        }
+      }
+    }
+
+    // Pass 1b: Up to 45 attempts for any trio where all 3 can be placed in some order
     for (attempt = 0; attempt < 45; attempt++) {
       trio = drawCandidateTrio(s);
-      if (canPlaceAllInSomeOrder(board, trio)) {
+      if (canPlaceAllInSomeOrder(board, trio, false)) {
         return trio;
       }
     }
@@ -584,7 +618,7 @@
     var nextMovesSinceClear;
 
     if (lineCount > 0) {
-      nextCombo = curMoves <= 3 ? curCombo + 1 : 1;
+      nextCombo = curMoves < 3 ? curCombo + 1 : 1;
       nextMovesSinceClear = 0;
     } else {
       nextMovesSinceClear = curMoves + 1;
@@ -592,9 +626,10 @@
     }
 
     var placePoints = piece.cells.length;
-    var clearPoints = lineCount > 0
-      ? Math.round(10 * (lineCount * (lineCount + 1) / 2) * (1 + (nextCombo - 1) * 0.5))
+    var baseClearPoints = lineCount > 0
+      ? (lineCount === 1 ? 10 : 10 * lineCount * (lineCount - 1))
       : 0;
+    var clearPoints = baseClearPoints * nextCombo;
 
     var allClear = false;
     var allClearPoints = 0;

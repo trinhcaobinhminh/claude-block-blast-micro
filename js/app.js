@@ -72,6 +72,8 @@
   var clearTimer = null;
   var reviveTimer = null;
   var lastQuestionId = null;
+  var hadBestToBeat = false;
+  var brokeRecordThisRun = false;
 
   var fxCtx = null;
   var fxState = {
@@ -456,13 +458,25 @@
 
     if (dom.comboPill) {
       if (state.combo > 0) {
-        dom.comboPill.textContent = state.combo >= 3 ? ('COMBO ×' + state.combo + ' ★') : ('COMBO ×' + state.combo);
+        var movesUsed = Math.min(2, Math.max(0, Number(state.movesSinceClear) || 0));
+        var remMoves = 2 - movesUsed;
+        var labelText = state.combo >= 3 ? ('COMBO ×' + state.combo + ' ★') : ('COMBO ×' + state.combo);
+        var pip1Cls = remMoves >= 1 ? (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip is-lit') : 'combo-pip';
+        var pip2Cls = remMoves >= 2 ? 'combo-pip is-lit' : (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip');
+
+        dom.comboPill.innerHTML =
+          '<span>' + labelText + '</span>' +
+          '<span class="combo-pips" aria-hidden="true">' +
+            '<span class="' + pip1Cls + '"></span>' +
+            '<span class="' + pip2Cls + '"></span>' +
+          '</span>';
         dom.comboPill.classList.remove('is-hidden');
         dom.comboPill.classList.toggle('is-hot', state.combo === 2);
         dom.comboPill.classList.toggle('is-blazing', state.combo >= 3);
+        dom.comboPill.classList.toggle('is-expiring', movesUsed >= 2);
       } else {
         dom.comboPill.classList.add('is-hidden');
-        dom.comboPill.classList.remove('is-hot', 'is-blazing');
+        dom.comboPill.classList.remove('is-hot', 'is-blazing', 'is-expiring');
       }
     }
 
@@ -585,7 +599,11 @@
       }
     }
     for (var j = 0; j < willClearCells.length; j++) {
-      willClearCells[j].classList.remove('is-will-clear');
+      var wEl = willClearCells[j];
+      wEl.classList.remove('is-will-clear');
+      for (var cj = 0; cj < Engine.COLORS.length; cj++) {
+        wEl.classList.remove('preview-' + Engine.COLORS[cj]);
+      }
     }
     previewCells = [];
     willClearCells = [];
@@ -608,7 +626,7 @@
     for (var j = 0; j < prev.clearCells.length; j++) {
       var cc = prev.clearCells[j];
       var cel = cellEls[cc.row][cc.col];
-      cel.classList.add('is-will-clear');
+      cel.classList.add('is-will-clear', 'preview-' + piece.color);
       willClearCells.push(cel);
     }
 
@@ -1661,11 +1679,17 @@
     Sound.playPlace(piece.cells.length);
 
     // Update logical state immediately
+    var prevBest = state.bestScore;
+    var justBrokeRecord = false;
     state.board = res.board;
     state.tray[slotIndex] = null;
     state.score += res.totalPoints;
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
+      if (hadBestToBeat && !brokeRecordThisRun && prevBest > 0) {
+        brokeRecordThisRun = true;
+        justBrokeRecord = true;
+      }
     }
     state.combo = res.nextCombo;
     state.movesSinceClear = res.nextMovesSinceClear;
@@ -1690,6 +1714,12 @@
     var midIdx = Math.floor(res.placedCells.length / 2);
     var midCell = res.placedCells[midIdx] || { row: row, col: col };
     var center = getCellCenterRelative(midCell.row, midCell.col);
+
+    if (justBrokeRecord) {
+      var geoRec = getBoardGeometry();
+      spawnFireworks(geoRec.layerWidth / 2, geoRec.layerHeight * 0.25, 3, 2);
+      spawnCallout('KỶ LỤC MỚI · NEW BEST!', geoRec.layerWidth / 2, Math.max(30, geoRec.layerHeight * 0.16), 'perfect');
+    }
 
     var needsRefill = isTrayEmpty(state.tray);
 
@@ -2353,6 +2383,8 @@
     }
 
     state = createFreshState(true);
+    hadBestToBeat = state.bestScore > 0;
+    brokeRecordThisRun = false;
     renderBoard();
     renderTray();
     triggerTrayDealAnimation();
@@ -2625,6 +2657,8 @@
     invalidateBoardGeometry();
 
     state = loadState();
+    hadBestToBeat = state.bestScore > 0 && state.score < state.bestScore;
+    brokeRecordThisRun = false;
     applyTheme(state.theme);
     applySoundUI();
     applyLangMode(state.langMode);

@@ -1,20 +1,22 @@
-# Micro Blast (v2.0)
+# Micro Blast (v4.0)
 
-**Block Blast 8×8 kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong giao diện giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA chơi offline 100%), kéo-thả mượt tối ưu tầm với ngón tay, và hệ thống âm thanh Web Audio tổng hợp tương thích iOS Safari.
+**Block Blast 8×8 chuẩn thông số kỹ thuật gốc kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong giao diện giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA chơi offline 100%), kéo-thả 120fps, pháo hoa Canvas 2D và âm thanh Web Audio tổng hợp chuẩn iOS Safari.
 
-> **English Summary:** **Micro Blast** is a zero-build, offline-ready iOS/Desktop Block Blast puzzle game styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Whenever you run out of moves (Game Over), you unlock a **bilingual (Vietnamese + English) pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** of Mankiw's *Principles of Economics*. Answer correctly to trigger a **Revive Blast** that clears space on the board and keeps your score streak alive!
+> **English Summary:** **Micro Blast** is a zero-build, offline-ready iOS/Desktop Block Blast puzzle game styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Built to match official Block Blast technical mechanics (8×8 grid, 41 polyominoes including 2/3-cell diagonals, `10 × L × (L-1) × C` combo math, 2-grace-move streak window, `+300` all-clear bonus, color-matched line clear previews, and board-aware 3-piece deals), paired with a **bilingual pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** on Game Over.
 
 ---
 
-## Tính năng chính / Key Features
+## Tính năng & Thông số kỹ thuật Block Blast / Technical Specs
 
-- **Lối chơi Block Blast 8×8 thuần túy**: Kéo thả mượt mà bằng chuột/cảm ứng (có nâng ngón tay trên mobile để không che khối), chạm-để-chọn hoặc dùng phím số, hiệu ứng xóa hàng/cột đồng thời, **combo window 3 lượt**, và thưởng **All-Clear (+300)**.
+- **Chuẩn thông số Block Blast gốc (Classic 8×8)**:
+  - **41 hình khối chuẩn** (bao gồm thanh 1–5 ô, vuông 2×2 & 3×3, góc L 3–5 ô, chữ T, S/Z và đường chéo 2–3 ô; không xoay khối).
+  - **Công thức tính điểm & Combo chuẩn**: `+1` điểm/ô đặt; ăn 1 hàng/cột = `10 × C`, ăn đồng thời `L ≥ 2` hàng/cột = `10 × L × (L − 1) × C`; giữ chuỗi Combo trong tối đa 2 nước không ăn liên tiếp (hiển thị qua 2 chấm đếm ngược trên huy hiệu `COMBO`) và reset ở nước thứ 3; thưởng **All-Clear +300**.
+  - **Chiếu sáng theo màu khối & chia khay thông minh**: Hàng/cột sắp ăn sáng lên đúng màu khối đang kéo; thuật toán DFS tìm bộ 3 mảnh có lời giải kèm ưu tiên mảnh phá thế khi bàn cờ > 52%.
 - **Trắc nghiệm Kinh tế vi mô khi Game Over → Hồi sinh (Revive Blast)**:
   - Hết nước đi sẽ mở bài kiểm tra lý thuyết song ngữ (**Song ngữ / Tiếng Việt / English**).
   - **Trả lời đúng**: Mở khóa **Revive Blast** — dọn sạch vùng 4×4 hoặc 2 hàng + 2 cột đặc nhất trên bàn cờ, giữ nguyên điểm số và tiếp tục ván chơi.
   - **Trả lời sai**: Xem giải thích chi tiết song ngữ, lưu vào **Sổ tay ôn tập (Study Journal)** để xem lại lỗi sai và mức độ nắm vững từng chương.
-- **Bộ tổng hợp âm thanh Web Audio offline (`Sound`)**: Âm thanh gõ gỗ / gốm ấm áp, không chói tai, tự lưu trạng thái tắt/bật tiếng.
-- **Zero-build & Chạy trực tiếp `file://`**: Không cần Node, Vite, Webpack hay server trung gian.
+- **Đồ họa & Âm thanh 120fps**: Vật liệu Stoneware lì không bóng nhựa, Canvas 2D pháo hoa & tia sáng quét hàng, cùng bộ tổng hợp Web Audio tương thích iPhone Safari.
 
 ---
 
