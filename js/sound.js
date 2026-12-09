@@ -6,9 +6,12 @@
   var STORAGE_KEY = 'claude_micro_blast_muted';
   var audioCtx = null;
   var masterGain = null;
-  var compressor = null;
+  var warmBus = null;
+  var brightBus = null;
   var muted = false;
   var iosUnlocked = false;
+  var activeVoices = 0;
+  var MAX_VOICES = 14;
   var lastSnapAt = 0;
   var lastPreviewAt = 0;
 
@@ -37,26 +40,28 @@
 
   function ensureGraph() {
     try {
-      var AudioCtx = global.AudioContext || global.webkitAudioContext;
-      if (!AudioCtx) {
-        return null;
-      }
       if (!audioCtx) {
+        var AudioCtx = global.AudioContext || global.webkitAudioContext;
+        if (!AudioCtx) {
+          return null;
+        }
         audioCtx = new AudioCtx();
         masterGain = audioCtx.createGain();
-        masterGain.gain.setValueAtTime(muted ? 0.0 : 0.95, audioCtx.currentTime);
+        masterGain.gain.setValueAtTime(muted ? 0.0 : 0.82, audioCtx.currentTime);
+        masterGain.connect(audioCtx.destination);
 
-        if (typeof audioCtx.createDynamicsCompressor === 'function') {
-          compressor = audioCtx.createDynamicsCompressor();
-          compressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
-          compressor.knee.setValueAtTime(18, audioCtx.currentTime);
-          compressor.ratio.setValueAtTime(4, audioCtx.currentTime);
-          compressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
-          compressor.release.setValueAtTime(0.12, audioCtx.currentTime);
-          masterGain.connect(compressor);
-          compressor.connect(audioCtx.destination);
-        } else {
-          masterGain.connect(audioCtx.destination);
+        if (typeof audioCtx.createBiquadFilter === 'function') {
+          warmBus = audioCtx.createBiquadFilter();
+          warmBus.type = 'lowpass';
+          warmBus.frequency.setValueAtTime(2200, audioCtx.currentTime);
+          warmBus.Q.setValueAtTime(0.7, audioCtx.currentTime);
+          warmBus.connect(masterGain);
+
+          brightBus = audioCtx.createBiquadFilter();
+          brightBus.type = 'lowpass';
+          brightBus.frequency.setValueAtTime(3800, audioCtx.currentTime);
+          brightBus.Q.setValueAtTime(0.7, audioCtx.currentTime);
+          brightBus.connect(masterGain);
         }
       }
       return audioCtx;
@@ -131,6 +136,15 @@
 
   bindUnlockListeners();
 
+  // Idle pre-warm AudioContext after boot so the very first touch has zero 74ms graph init stall
+  if (typeof global.setTimeout === 'function') {
+    global.setTimeout(function () {
+      if (!muted && !audioCtx) {
+        ensureGraph();
+      }
+    }, 250);
+  }
+
   function getContext() {
     if (muted) {
       return null;
@@ -153,6 +167,9 @@
   }
 
   function playTone(opts) {
+    if (activeVoices >= MAX_VOICES) {
+      return;
+    }
     var ctx = opts.ctx || getContext();
     if (!ctx || !masterGain) {
       return;
@@ -165,11 +182,10 @@
       var type = opts.type || 'sine';
       var freqStart = opts.freqStart || 440;
       var freqEnd = opts.freqEnd !== undefined ? opts.freqEnd : freqStart;
-      var useFilter = opts.filterFreq !== false && opts.filterFreq !== 0;
+      var fFreq = opts.filterFreq;
 
       var osc = ctx.createOscillator();
       var gainNode = ctx.createGain();
-      var filter = null;
 
       osc.type = type;
       osc.frequency.setValueAtTime(freqStart, start);
@@ -181,23 +197,25 @@
       gainNode.gain.linearRampToValueAtTime(peakGain, start + attack);
       gainNode.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
-      if (useFilter && typeof ctx.createBiquadFilter === 'function') {
-        filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(opts.filterFreq || 3400, start);
-        filter.Q.setValueAtTime(opts.filterQ !== undefined ? opts.filterQ : 0.8, start);
-        osc.connect(filter);
-        filter.connect(gainNode);
+      osc.connect(gainNode);
+      if (fFreq === false || fFreq === 0) {
+        gainNode.connect(masterGain);
+      } else if (typeof fFreq === 'number' && fFreq < 2700) {
+        gainNode.connect(warmBus || masterGain);
       } else {
-        osc.connect(gainNode);
+        gainNode.connect(brightBus || masterGain);
       }
-      gainNode.connect(masterGain);
 
+      activeVoices += 1;
+      var cleaned = false;
       osc.onended = function () {
+        if (!cleaned) {
+          cleaned = true;
+          activeVoices = Math.max(0, activeVoices - 1);
+        }
         try {
           osc.disconnect();
           gainNode.disconnect();
-          if (filter) filter.disconnect();
         } catch (e) {
           // Ignore disconnect errors
         }
@@ -219,7 +237,7 @@
     saveMutePreference(muted);
     try {
       if (masterGain && audioCtx) {
-        masterGain.gain.setTargetAtTime(muted ? 0.0 : 0.95, audioCtx.currentTime, 0.015);
+        masterGain.gain.setTargetAtTime(muted ? 0.0 : 0.82, audioCtx.currentTime, 0.015);
       }
     } catch (e) {
       // Ignore gain update errors
@@ -268,8 +286,9 @@
 
   // Subtle ceramic cell-lock tick while gliding across valid cells (lightweight, filter-free)
   function playSnap() {
+    if (activeVoices >= 9) return;
     var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (nowMs - lastSnapAt < 50) return;
+    if (nowMs - lastSnapAt < 65) return;
     lastSnapAt = nowMs;
 
     var ctx = getContext();
@@ -668,9 +687,9 @@
       filterFreq: 1200
     });
 
-    // Shimmering high firework crackle sparks
+    // Shimmering high firework crackle sparks (capped for zero voice overflow)
     var sparkles = [1046.5, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32];
-    var count = Math.min(6, 2 + level);
+    var count = Math.min(4, 2 + Math.floor(level / 2));
     for (var i = 0; i < count; i++) {
       var f = sparkles[i % sparkles.length];
       var t = now + 0.03 + i * 0.042;

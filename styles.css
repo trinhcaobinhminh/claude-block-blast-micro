@@ -244,12 +244,11 @@ kbd {
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   flex-shrink: 0;
+  contain: layout style;
   transition: border-color 180ms ease, background-color 180ms ease;
 }
 
 .bb-best-pill.is-new-best {
-  border-color: #CFA046;
-  background: linear-gradient(135deg, rgba(207, 160, 70, 0.16) 0%, var(--bg-surface) 100%);
   animation: new-best-pill-pop 520ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
 }
 
@@ -451,21 +450,28 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   align-items: center;
   justify-content: center;
   gap: 5px;
+  contain: layout style;
 }
 
 .hero-score-wrap {
   display: flex;
   align-items: baseline;
   justify-content: center;
+  contain: layout style;
 }
 
 .metric-value {
+  display: inline-block;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   line-height: 1;
+  contain: layout style;
 }
 
 .hero-score-value {
+  min-width: 4ch;
+  text-align: center;
+  contain: layout paint style;
   font-size: clamp(2.3rem, 5.6dvh, 3.1rem);
   font-weight: 800;
   letter-spacing: -0.03em;
@@ -477,6 +483,11 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+}
+
+.bb-best-pill .metric-value {
+  min-width: 4ch;
+  contain: layout paint style;
 }
 
 /* Fixed-height meta row prevents any vertical board jump when Combo appears/disappears */
@@ -609,6 +620,8 @@ html[data-theme="dark"] #btn-theme .icon-moon,
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-board-inset);
   transform-origin: center center;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   contain: layout style;
@@ -619,31 +632,6 @@ html[data-theme="dark"] .board-container,
 [data-theme="dark"] .board-container {
   background: linear-gradient(180deg, #1A1917 0%, #151412 100%);
   border-color: #35332F;
-}
-
-/* Subtle Editorial Combo Aura around Board Frame (zero box-shadow re-rasterization) */
-.board-container[data-combo-tier="1"] {
-  border-color: rgba(212, 115, 83, 0.45);
-}
-
-.board-container[data-combo-tier="2"] {
-  border-color: rgba(212, 115, 83, 0.72);
-  outline: 2.5px solid rgba(212, 115, 83, 0.16);
-}
-
-.board-container[data-combo-tier="3"] {
-  border-color: rgba(207, 160, 70, 0.85);
-  outline: 3.5px solid rgba(207, 160, 70, 0.22);
-}
-
-.board-container.is-combo-flash::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border-radius: calc(var(--radius-lg) + 4px);
-  border: 2.5px solid var(--accent);
-  pointer-events: none;
-  animation: combo-ring-flash 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .board-container.is-impact-bump {
@@ -806,12 +794,14 @@ html[data-theme="dark"] .board-container,
 
 .fx-canvas {
   position: absolute;
-  left: -84px;
-  top: -84px;
-  width: calc(100% + 168px);
-  height: calc(100% + 168px);
+  left: -56px;
+  top: -56px;
+  width: calc(100% + 112px);
+  height: calc(100% + 112px);
   pointer-events: none;
   z-index: 1;
+  will-change: transform;
+  transform: translateZ(0);
 }
 
 .fx-callout {
@@ -1054,7 +1044,7 @@ html[data-theme="dark"] .board-container,
   display: none;
 }
 
-/* Floating Drag Ghost (pure GPU translate3d + scale, zero filter repaint!) */
+/* Floating Drag Ghost (Zero-Layout Canvas Sprite with GPU transform + opacity) */
 .drag-ghost {
   position: fixed;
   left: 0;
@@ -1062,33 +1052,27 @@ html[data-theme="dark"] .board-container,
   transform-origin: center center;
   pointer-events: none;
   z-index: 60;
-  will-change: transform;
+  opacity: 0;
+  visibility: hidden;
+  will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   contain: layout paint style;
+}
+
+.drag-ghost.is-visible {
+  opacity: 1;
+  visibility: visible;
 }
 
 .drag-ghost.is-returning {
   transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease;
 }
 
-.drag-ghost .tray-piece,
-.drag-ghost .drag-ghost-grid {
-  display: grid;
-}
-
-.drag-ghost .mini-tile,
-.drag-ghost .drag-cell,
-.drag-ghost .ghost-cell {
+.drag-ghost-canvas {
+  display: block;
   width: 100%;
   height: 100%;
-  border-radius: 7.5px;
-  box-shadow:
-    inset 0 3px 0 rgba(255, 252, 245, 0.34),
-    inset 3px 0 0 rgba(255, 252, 245, 0.15),
-    inset -3px 0 0 rgba(24, 18, 14, 0.16),
-    inset 0 -3.5px 0 var(--t-bot, rgba(0, 0, 0, 0.24)),
-    var(--shadow-ghost-tile);
 }
 
 /* ==========================================================================
@@ -2047,14 +2031,14 @@ html[data-theme="dark"] .board-container,
 
 @keyframes score-bump {
   0% { transform: scale(1); }
-  45% { transform: scale(1.12); color: var(--accent); }
+  45% { transform: scale(1.12); }
   100% { transform: scale(1); }
 }
 
 @keyframes score-big-bump {
   0% { transform: scale(1); }
-  38% { transform: scale(1.22); color: #CFA046; }
-  72% { transform: scale(0.97); color: var(--accent); }
+  38% { transform: scale(1.22); }
+  72% { transform: scale(0.97); }
   100% { transform: scale(1); }
 }
 
@@ -2304,10 +2288,10 @@ html[data-theme="dark"] .board-container,
   }
 
   .fx-canvas {
-    left: -48px;
-    top: -88px;
-    width: calc(100% + 96px);
-    height: calc(100% + 140px);
+    left: -6px;
+    top: -36px;
+    width: calc(100% + 12px);
+    height: calc(100% + 48px);
   }
 
   .board-cell {

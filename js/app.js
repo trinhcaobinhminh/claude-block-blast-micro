@@ -96,6 +96,16 @@
     playFirework: function () {}
   };
 
+  var TILE_RGB = {
+    terracotta: '212, 115, 83',
+    ochre: '200, 153, 65',
+    sage: '94, 135, 104',
+    slate: '86, 119, 146',
+    fig: '134, 99, 122',
+    sienna: '180, 94, 66',
+    teal: '73, 122, 124'
+  };
+
   var Engine = null;
   var Sound = noopSound;
   var QUESTIONS = [];
@@ -106,14 +116,17 @@
 
   var dom = {};
   var cellEls = [];
-  var ghostCellPool = [];
   var traySlotPools = [];
   var renderedBoard = [];
-  var previewCells = [];
-  var willClearCells = [];
-  var activePreviewColor = '';
   var justPlacedNodes = [];
   var justPlacedTimer = null;
+
+  var isCompactCached = false;
+  var viewportH = 844;
+  function refreshViewportFlags() {
+    isCompactCached = (root.innerWidth || 800) <= 520;
+    viewportH = root.innerHeight || 844;
+  }
 
   var state = null;
   var selectedSlot = null;
@@ -132,8 +145,39 @@
   var hadBestToBeat = false;
   var brokeRecordThisRun = false;
 
+  var mainRafId = null;
+  var lastLoopTime = 0;
+
+  var ghostCtx = null;
+  var ghostBoxCss = 0;
+  var ghostDpr = 1;
+
+  var spriteCache = {
+    cellSize: 0,
+    dpr: 0,
+    compact: null,
+    tiles: {},
+    previews: {},
+    willClears: {},
+    shards: {},
+    stars: {},
+    flashTile: null,
+    callouts: {},
+    calloutKeys: [],
+    pointDigits: {},
+    pointDigitMeta: null
+  };
+
   var fxCtx = null;
   var fxState = {
+    preview: {
+      active: false,
+      color: '',
+      cells: [],
+      clearCells: []
+    },
+    previewDirty: false,
+    lastPulseTime: 0,
     clearingTiles: [],
     particles: [],
     rings: [],
@@ -142,37 +186,65 @@
     callouts: [],
     flashAlpha: 0,
     flashColor: '#FFF6E2',
+    borderFlashAlpha: 0,
+    borderFlashColor: '#D47353',
+    lastShakeX: NaN,
+    lastShakeY: NaN,
     shake: {
       active: false,
       age: 0,
       duration: 0,
       amp: 0,
-      rotAmp: 0,
-      scaleKick: 0,
       kickX: 0,
       kickY: 0,
       freq: 34,
       decay: 10,
       phaseX: 0.4,
-      phaseY: 1.9,
-      lastTx: 0,
-      lastTy: 0,
-      lastRot: 0,
-      lastScale: 1
+      phaseY: 1.9
     },
-    rafId: null,
-    lastTime: 0,
     width: 0,
     height: 0,
-    padX: 84,
-    padY: 84,
+    padX: 56,
+    padY: 56,
     dpr: 1
   };
 
   var currentQuiz = null; // { question, shuffledOrder, correctDisplayIdx, answered, isPractice }
 
-  var scoreTween = { current: 0, target: 0, displayed: -1, raf: null };
-  var bestTween = { current: 0, target: 0, displayed: -1, raf: null };
+  var scoreTween = {
+    active: false,
+    el: null,
+    current: 0,
+    target: 0,
+    displayed: -1,
+    startVal: 0,
+    diff: 0,
+    duration: 0,
+    startTime: 0,
+    lastDomUpdate: 0
+  };
+  var bestTween = {
+    active: false,
+    el: null,
+    current: 0,
+    target: 0,
+    displayed: -1,
+    startVal: 0,
+    diff: 0,
+    duration: 0,
+    startTime: 0,
+    lastDomUpdate: 0
+  };
+  var comboPillRefs = {
+    built: false,
+    labelEl: null,
+    pip1El: null,
+    pip2El: null,
+    lastText: '',
+    lastPillCls: '',
+    lastPip1Cls: '',
+    lastPip2Cls: ''
+  };
 
   // ---------- Utilities ----------
 
@@ -378,7 +450,7 @@
     saveTimer = setTimeout(function () {
       saveTimer = null;
       flushSave();
-    }, 90);
+    }, 950);
   }
 
   function restartCssAnim(el, cls, timerKey, durationMs) {
@@ -440,6 +512,7 @@
     ];
 
     dom.dragGhost = document.getElementById('drag-ghost');
+    dom.dragGhostCanvas = document.getElementById('drag-ghost-canvas');
 
     // Quiz Modal
     dom.quizModal = document.getElementById('quiz-modal');
@@ -522,16 +595,14 @@
     }
   }
 
-  // ---------- Number Tweening ----------
+  // ---------- Number Tweening & Zero-HTML Combo HUD ----------
 
   function tweenNumber(tweenObj, el, nextVal, immediate) {
     if (!el) return;
+    tweenObj.el = el;
     var target = Math.max(0, Math.round(nextVal));
-    if (tweenObj.raf) {
-      cancelAnimationFrame(tweenObj.raf);
-      tweenObj.raf = null;
-    }
     if (immediate || target === tweenObj.current) {
+      tweenObj.active = false;
       tweenObj.current = target;
       tweenObj.target = target;
       if (tweenObj.displayed !== target) {
@@ -541,34 +612,59 @@
       return;
     }
 
-    var startVal = tweenObj.current;
-    var diff = target - startVal;
-    var duration = Math.min(320, Math.max(120, Math.abs(diff) * 4));
-    var startTime = performance.now();
+    tweenObj.startVal = tweenObj.current;
+    tweenObj.diff = target - tweenObj.startVal;
+    tweenObj.duration = Math.min(280, Math.max(100, Math.abs(tweenObj.diff) * 4));
+    tweenObj.startTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    tweenObj.lastDomUpdate = 0;
     tweenObj.target = target;
+    tweenObj.active = true;
+    ensureMainLoop();
+  }
 
-    function step(now) {
-      var t = Math.min(1, (now - startTime) / duration);
-      // Ease out cubic
-      var eased = 1 - Math.pow(1 - t, 3);
-      var val = Math.round(startVal + diff * eased);
-      tweenObj.current = val;
-      if (val !== tweenObj.displayed) {
-        tweenObj.displayed = val;
-        el.textContent = formatNumber(val);
+  function stepNumberTween(tw, now) {
+    if (!tw || !tw.active || !tw.el) return false;
+    var t = Math.min(1, (now - tw.startTime) / tw.duration);
+    if (t >= 1) {
+      tw.active = false;
+      tw.current = tw.target;
+      if (tw.displayed !== tw.target) {
+        tw.displayed = tw.target;
+        tw.el.textContent = formatNumber(tw.target);
       }
-      if (t < 1) {
-        tweenObj.raf = requestAnimationFrame(step);
-      } else {
-        tweenObj.current = target;
-        if (tweenObj.displayed !== target) {
-          tweenObj.displayed = target;
-          el.textContent = formatNumber(target);
-        }
-        tweenObj.raf = null;
-      }
+      return false;
     }
-    tweenObj.raf = requestAnimationFrame(step);
+    var eased = 1 - Math.pow(1 - t, 3);
+    var val = Math.round(tw.startVal + tw.diff * eased);
+    tw.current = val;
+    if (val !== tw.displayed && (now - tw.lastDomUpdate >= 80)) {
+      tw.displayed = val;
+      tw.lastDomUpdate = now;
+      tw.el.textContent = formatNumber(val);
+    }
+    return true;
+  }
+
+  function initComboPillDOM() {
+    if (!dom.comboPill || comboPillRefs.built) return;
+    dom.comboPill.innerHTML = '';
+    var labelEl = document.createElement('span');
+    var pipsEl = document.createElement('span');
+    pipsEl.className = 'combo-pips';
+    pipsEl.setAttribute('aria-hidden', 'true');
+    var pip1El = document.createElement('span');
+    pip1El.className = 'combo-pip';
+    var pip2El = document.createElement('span');
+    pip2El.className = 'combo-pip';
+    pipsEl.appendChild(pip1El);
+    pipsEl.appendChild(pip2El);
+    dom.comboPill.appendChild(labelEl);
+    dom.comboPill.appendChild(pipsEl);
+
+    comboPillRefs.built = true;
+    comboPillRefs.labelEl = labelEl;
+    comboPillRefs.pip1El = pip1El;
+    comboPillRefs.pip2El = pip2El;
   }
 
   function updateScoreUI(immediate) {
@@ -587,44 +683,45 @@
     }
 
     if (dom.comboPill) {
+      if (!comboPillRefs.built) {
+        initComboPillDOM();
+      }
       if (state.combo > 0) {
         var movesUsed = Math.min(2, Math.max(0, Number(state.movesSinceClear) || 0));
         var remMoves = 2 - movesUsed;
         var labelText = state.combo >= 3 ? ('COMBO ×' + state.combo + ' ★') : ('COMBO ×' + state.combo);
-        var comboSig = labelText + '|' + movesUsed;
+        var pip1Cls = remMoves >= 1 ? (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip is-lit') : 'combo-pip';
+        var pip2Cls = remMoves >= 2 ? 'combo-pip is-lit' : (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip');
 
-        if (dom.comboPill.dataset.sig !== comboSig) {
-          dom.comboPill.dataset.sig = comboSig;
-          var pip1Cls = remMoves >= 1 ? (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip is-lit') : 'combo-pip';
-          var pip2Cls = remMoves >= 2 ? 'combo-pip is-lit' : (movesUsed === 2 ? 'combo-pip is-warning' : 'combo-pip');
-
-          dom.comboPill.innerHTML =
-            '<span>' + labelText + '</span>' +
-            '<span class="combo-pips" aria-hidden="true">' +
-              '<span class="' + pip1Cls + '"></span>' +
-              '<span class="' + pip2Cls + '"></span>' +
-            '</span>';
+        if (comboPillRefs.lastText !== labelText) {
+          comboPillRefs.lastText = labelText;
+          comboPillRefs.labelEl.textContent = labelText;
         }
-        dom.comboPill.classList.remove('is-hidden');
-        dom.comboPill.classList.toggle('is-hot', state.combo === 2);
-        dom.comboPill.classList.toggle('is-blazing', state.combo >= 3);
-        dom.comboPill.classList.toggle('is-expiring', movesUsed >= 2);
+        if (comboPillRefs.lastPip1Cls !== pip1Cls) {
+          comboPillRefs.lastPip1Cls = pip1Cls;
+          comboPillRefs.pip1El.className = pip1Cls;
+        }
+        if (comboPillRefs.lastPip2Cls !== pip2Cls) {
+          comboPillRefs.lastPip2Cls = pip2Cls;
+          comboPillRefs.pip2El.className = pip2Cls;
+        }
+
+        var nextPillCls = 'combo-pill';
+        if (state.combo === 2) nextPillCls += ' is-hot';
+        else if (state.combo >= 3) nextPillCls += ' is-blazing';
+        if (movesUsed >= 2) nextPillCls += ' is-expiring';
+        if (comboPillRefs.lastPillCls !== nextPillCls) {
+          comboPillRefs.lastPillCls = nextPillCls;
+          dom.comboPill.className = nextPillCls;
+        }
       } else {
-        if (dom.comboPill.dataset.sig) {
-          dom.comboPill.dataset.sig = '';
-          dom.comboPill.innerHTML = '';
+        if (comboPillRefs.lastPillCls !== 'combo-pill is-hidden') {
+          comboPillRefs.lastPillCls = 'combo-pill is-hidden';
+          dom.comboPill.className = 'combo-pill is-hidden';
         }
-        dom.comboPill.classList.add('is-hidden');
-        dom.comboPill.classList.remove('is-hot', 'is-blazing', 'is-expiring');
       }
     }
 
-    if (dom.boardContainer) {
-      if (state.combo >= 4) dom.boardContainer.setAttribute('data-combo-tier', '3');
-      else if (state.combo >= 2) dom.boardContainer.setAttribute('data-combo-tier', '2');
-      else if (state.combo === 1) dom.boardContainer.setAttribute('data-combo-tier', '1');
-      else dom.boardContainer.removeAttribute('data-combo-tier');
-    }
   }
 
   function updateAccuracyAndBadges() {
@@ -726,65 +823,47 @@
         var needsReset = forceAll ||
           prevColor !== color ||
           cell.classList.contains('is-clearing') ||
-          cell.classList.contains('is-revive-blast') ||
-          cell.classList.contains('is-will-clear') ||
-          cell.classList.contains('is-preview');
+          cell.classList.contains('is-revive-blast');
 
         if (needsReset) {
           cell.className = color ? ('board-cell is-filled tile-' + color) : 'board-cell';
-          if (cell.style.getPropertyValue('--clear-delay')) {
-            cell.style.removeProperty('--clear-delay');
-          }
           renderedBoard[r][c] = color;
         }
       }
     }
-    previewCells = [];
-    willClearCells = [];
-    activePreviewColor = '';
+    clearPreview();
   }
 
   function clearPreview() {
-    var prevCls = activePreviewColor ? ('preview-' + activePreviewColor) : '';
-    var i;
-    for (i = 0; i < previewCells.length; i++) {
-      var el = previewCells[i];
-      el.classList.remove('is-preview');
-      if (prevCls) el.classList.remove(prevCls);
+    if (!fxState.preview.active && fxState.preview.cells.length === 0 && fxState.preview.clearCells.length === 0) {
+      return;
     }
-    for (i = 0; i < willClearCells.length; i++) {
-      var wEl = willClearCells[i];
-      wEl.classList.remove('is-will-clear');
-      if (prevCls) wEl.classList.remove(prevCls);
-    }
-    previewCells = [];
-    willClearCells = [];
-    activePreviewColor = '';
+    fxState.preview.active = false;
+    fxState.preview.color = '';
+    fxState.preview.cells = [];
+    fxState.preview.clearCells = [];
+    fxState.previewDirty = true;
+    ensureMainLoop();
   }
 
   function applyPreview(piece, row, col) {
-    clearPreview();
-    if (!piece) return null;
+    if (!piece) {
+      clearPreview();
+      return null;
+    }
 
     var prev = Engine.previewPlacement(state.board, piece, row, col);
-    if (!prev.valid) return null;
-
-    var pCls = 'preview-' + piece.color;
-    activePreviewColor = piece.color;
-
-    for (var i = 0; i < prev.cells.length; i++) {
-      var pc = prev.cells[i];
-      var el = cellEls[pc.row][pc.col];
-      el.classList.add('is-preview', pCls);
-      previewCells.push(el);
+    if (!prev.valid) {
+      clearPreview();
+      return null;
     }
 
-    for (var j = 0; j < prev.clearCells.length; j++) {
-      var cc = prev.clearCells[j];
-      var cel = cellEls[cc.row][cc.col];
-      cel.classList.add('is-will-clear', pCls);
-      willClearCells.push(cel);
-    }
+    fxState.preview.active = true;
+    fxState.preview.color = piece.color;
+    fxState.preview.cells = prev.cells;
+    fxState.preview.clearCells = prev.clearCells;
+    fxState.previewDirty = true;
+    ensureMainLoop();
 
     return prev;
   }
@@ -881,10 +960,369 @@
     }
   }
 
-  // ---------- Geometry Cache & 120fps Canvas FX Engine ----------
+  // ---------- Geometry Cache, Offscreen Sprites & Single-VSync 120fps Engine ----------
 
   function invalidateBoardGeometry() {
     cachedGeo = null;
+  }
+
+  function makeOffscreenCanvas(pxW, pxH) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, pxW);
+    c.height = Math.max(1, pxH);
+    return c;
+  }
+
+  function buildTileSprites(cellSize, dpr) {
+    if (!cellSize || cellSize <= 1 || !Engine || !Array.isArray(Engine.COLORS)) return;
+    if (Math.abs(cellSize - spriteCache.cellSize) <= 0.4 && dpr === spriteCache.dpr && spriteCache.flashTile) {
+      return;
+    }
+
+    spriteCache.cellSize = cellSize;
+    spriteCache.dpr = dpr;
+    spriteCache.tiles = {};
+    spriteCache.previews = {};
+    spriteCache.willClears = {};
+    spriteCache.shards = {};
+    spriteCache.stars = {};
+
+    var tilePx = Math.max(4, Math.round(cellSize * dpr));
+    var cornerRad = isCompactCached ? 5.5 : 7.0;
+
+    for (var i = 0; i < Engine.COLORS.length; i++) {
+      var col = Engine.COLORS[i];
+      var hex = TILE_HEX[col] || '#D47353';
+      var topHex = TILE_TOP_HEX[col] || '#E39276';
+      var botHex = TILE_BOT_HEX[col] || '#A84E32';
+      var rgb = TILE_RGB[col] || '212, 115, 83';
+
+      // 1. Solid 3D beveled tile sprite (used by drag ghost + clearing tiles + particles)
+      var tc = makeOffscreenCanvas(tilePx, tilePx);
+      var tctx = tc.getContext('2d');
+      tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawBeveledRoundedTile(tctx, 0, 0, cellSize, hex, topHex, botHex, cornerRad, 0);
+      spriteCache.tiles[col] = tc;
+
+      // 2. Translucent placement preview sprite
+      var pc = makeOffscreenCanvas(tilePx, tilePx);
+      var pctx = pc.getContext('2d');
+      pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawRoundRectPath(pctx, 1, 1, cellSize - 2, cellSize - 2, cornerRad);
+      pctx.fillStyle = 'rgba(' + rgb + ', 0.34)';
+      pctx.fill();
+      pctx.lineWidth = 2;
+      pctx.strokeStyle = 'rgba(' + rgb + ', 0.84)';
+      pctx.stroke();
+      spriteCache.previews[col] = pc;
+
+      // 3. Bright "will-clear" telegraph sprite
+      var wc = makeOffscreenCanvas(tilePx, tilePx);
+      var wctx = wc.getContext('2d');
+      wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawBeveledRoundedTile(wctx, 0, 0, cellSize, 'rgba(' + rgb + ', 0.88)', 'rgba(255, 252, 244, 0.5)', botHex, cornerRad, 0);
+      drawRoundRectPath(wctx, 1, 1, cellSize - 2, cellSize - 2, Math.max(1.5, cornerRad - 0.5));
+      wctx.lineWidth = 2;
+      wctx.strokeStyle = 'rgba(255, 252, 244, 0.94)';
+      wctx.stroke();
+      spriteCache.willClears[col] = wc;
+
+      // 4. Rounded stoneware shard sprite
+      var shardPx = Math.max(4, Math.round(10 * dpr));
+      var sc = makeOffscreenCanvas(shardPx, shardPx);
+      var sctx = sc.getContext('2d');
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawRoundRectPath(sctx, 1, 1, 8, 8, 2.2);
+      sctx.fillStyle = hex;
+      sctx.fill();
+      spriteCache.shards[col] = sc;
+    }
+
+    // Also cache bright ochre topHex / #F4C86A / #FFF4DC shards by hex for fast lookup
+    var extraShards = ['#F4C86A', '#FFF4DC'];
+    for (var es = 0; es < extraShards.length; es++) {
+      var eHex = extraShards[es];
+      var ePx = Math.max(4, Math.round(10 * dpr));
+      var ec = makeOffscreenCanvas(ePx, ePx);
+      var ectx = ec.getContext('2d');
+      ectx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawRoundRectPath(ectx, 1, 1, 8, 8, 2.2);
+      ectx.fillStyle = eHex;
+      ectx.fill();
+      spriteCache.shards[eHex] = ec;
+    }
+
+    // 5. Warm cream flash overlay tile sprite
+    var fc = makeOffscreenCanvas(tilePx, tilePx);
+    var fctx = fc.getContext('2d');
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawRoundRectPath(fctx, 0, 0, cellSize, cellSize, cornerRad);
+    fctx.fillStyle = '#FFF6E4';
+    fctx.fill();
+    spriteCache.flashTile = fc;
+
+    // 6. Pre-rendered 4-point twinkling star sprites
+    var starColors = ['#F4C86A', '#FFF4DC', '#D47353', '#E39276', '#5E8768', '#567792'];
+    var starPx = Math.max(8, Math.round(16 * dpr));
+    for (var si = 0; si < starColors.length; si++) {
+      var sCol = starColors[si];
+      var stc = makeOffscreenCanvas(starPx, starPx);
+      var stctx = stc.getContext('2d');
+      stctx.setTransform(dpr, 0, 0, dpr, 8 * dpr, 8 * dpr);
+      stctx.fillStyle = sCol;
+      drawFourPointStarPath(stctx, 6.5);
+      spriteCache.stars[sCol] = stc;
+    }
+  }
+
+  function clearCalloutSpriteCache() {
+    spriteCache.callouts = {};
+    spriteCache.calloutKeys.length = 0;
+    spriteCache.pointDigits = {};
+    spriteCache.pointDigitMeta = null;
+  }
+
+  function getOrCreateCalloutSprite(text, variant, layerW, dpr) {
+    var compact = isCompactCached;
+    var key = (variant || 'points') + '|' + text + '|' + (compact ? 'c' : 'd');
+    var cached = spriteCache.callouts[key];
+    if (cached) return cached;
+
+    var fontSize = compact ? 20 : 23;
+    var fontFamily = '"JetBrains Mono", ui-monospace, monospace';
+    var fontWeight = '800';
+    var strokeW = 4.6;
+    var strokeColor = '#1F1E1D';
+    var gradTop = '#FFFDF8';
+    var gradMid = '#F8E3B8';
+    var gradBot = '#E8A872';
+    var shadowOffset = 2.6;
+    var peakScale = 1.24;
+    var life = 0.82;
+    var risePx = compact ? 38 : 46;
+    var slant = 0;
+    var tiltRange = 4.4;
+
+    if (variant === 'multi') {
+      fontSize = compact ? 25 : 29;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.6;
+      strokeColor = '#281B16';
+      gradTop = '#FFF5C4';
+      gradMid = '#F4BD58';
+      gradBot = '#D96D49';
+      shadowOffset = 3.2;
+      peakScale = 1.3;
+      life = 1.0;
+      risePx = compact ? 42 : 52;
+      slant = -0.1;
+      tiltRange = 6.5;
+    } else if (variant === 'combo') {
+      fontSize = compact ? 22 : 25;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.0;
+      strokeColor = '#231A16';
+      gradTop = '#FFF6D4';
+      gradMid = '#F6C95E';
+      gradBot = '#E2814C';
+      shadowOffset = 2.8;
+      peakScale = 1.28;
+      life = 0.96;
+      risePx = compact ? 40 : 48;
+      slant = -0.07;
+      tiltRange = 3.8;
+    } else if (variant === 'perfect') {
+      fontSize = compact ? 24 : 28;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.6;
+      strokeColor = '#251814';
+      gradTop = '#FFFFFF';
+      gradMid = '#FFE17A';
+      gradBot = '#E27A4E';
+      shadowOffset = 3.2;
+      peakScale = 1.34;
+      life = 1.18;
+      risePx = compact ? 46 : 56;
+      slant = -0.08;
+      tiltRange = 0;
+    }
+
+    var fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
+    var probeCtx = fxCtx;
+    probeCtx.font = fontStr;
+    var rawTextW = Math.ceil(probeCtx.measureText(text).width);
+    var maxSafeW = (layerW || 380) - 14;
+    if (rawTextW * peakScale > maxSafeW && rawTextW > 0) {
+      var fitRatio = maxSafeW / (rawTextW * peakScale);
+      fontSize = Math.max(14, Math.floor(fontSize * fitRatio));
+      fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
+      probeCtx.font = fontStr;
+      rawTextW = Math.min(Math.ceil(maxSafeW / peakScale), Math.ceil(probeCtx.measureText(text).width));
+    }
+
+    var padX = Math.ceil(strokeW + 10);
+    var padY = Math.ceil(strokeW + shadowOffset + 8);
+    var cssW = Math.max(24, rawTextW + padX * 2);
+    var cssH = Math.max(24, Math.ceil(fontSize * 1.38) + padY * 2);
+    var sDpr = Math.min(2, dpr || 1.5);
+
+    var offscreen = makeOffscreenCanvas(Math.round(cssW * sDpr), Math.round(cssH * sDpr));
+    var cctx = offscreen.getContext('2d');
+    cctx.setTransform(sDpr, 0, 0, sDpr, cssW * 0.5 * sDpr, cssH * 0.5 * sDpr);
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+    cctx.lineJoin = 'round';
+    cctx.miterLimit = 2;
+    cctx.font = fontStr;
+
+    if (shadowOffset > 0) {
+      cctx.fillStyle = 'rgba(20, 15, 12, 0.44)';
+      cctx.fillText(text, 0, shadowOffset);
+    }
+
+    cctx.lineWidth = strokeW;
+    cctx.strokeStyle = strokeColor;
+    cctx.strokeText(text, 0, 0);
+
+    var grad = cctx.createLinearGradient(0, -fontSize * 0.55, 0, fontSize * 0.55);
+    grad.addColorStop(0, gradTop);
+    grad.addColorStop(0.55, gradMid);
+    grad.addColorStop(1, gradBot);
+    cctx.fillStyle = grad;
+    cctx.fillText(text, 0, 0);
+
+    var entry = {
+      canvas: offscreen,
+      cssW: cssW,
+      cssH: cssH,
+      halfScaledW: rawTextW * peakScale * 0.5,
+      peakScale: peakScale,
+      risePx: risePx,
+      life: life,
+      slant: slant,
+      tiltRange: tiltRange
+    };
+
+    spriteCache.callouts[key] = entry;
+    spriteCache.calloutKeys.push(key);
+    if (spriteCache.calloutKeys.length > 36) {
+      var oldest = spriteCache.calloutKeys.shift();
+      delete spriteCache.callouts[oldest];
+    }
+    return entry;
+  }
+
+  function buildPointDigitSprites(dpr) {
+    if (!fxCtx) return;
+    var compact = isCompactCached;
+    var fontSize = compact ? 20 : 23;
+    var fontStr = '800 ' + fontSize + 'px "JetBrains Mono", ui-monospace, monospace';
+    var strokeW = 4.6;
+    var strokeColor = '#1F1E1D';
+    var gradTop = '#FFFDF8';
+    var gradMid = '#F8E3B8';
+    var gradBot = '#E8A872';
+    var shadowOffset = 2.6;
+    var padX = Math.ceil(strokeW + 4);
+    var padY = Math.ceil(strokeW + shadowOffset + 6);
+    var cssH = Math.max(24, Math.ceil(fontSize * 1.38) + padY * 2);
+    var sDpr = Math.min(2, dpr || (compact ? 1.25 : 1.5));
+
+    fxCtx.font = fontStr;
+    spriteCache.pointDigits = {};
+    var chars = ['+', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      var adv = Math.max(8, fxCtx.measureText(ch).width);
+      var cssW = Math.max(16, Math.ceil(adv + padX * 2));
+      var off = makeOffscreenCanvas(Math.round(cssW * sDpr), Math.round(cssH * sDpr));
+      var gctx = off.getContext('2d');
+      gctx.setTransform(sDpr, 0, 0, sDpr, cssW * 0.5 * sDpr, cssH * 0.5 * sDpr);
+      gctx.textAlign = 'center';
+      gctx.textBaseline = 'middle';
+      gctx.lineJoin = 'round';
+      gctx.miterLimit = 2;
+      gctx.font = fontStr;
+
+      gctx.fillStyle = 'rgba(20, 15, 12, 0.44)';
+      gctx.fillText(ch, 0, shadowOffset);
+
+      gctx.lineWidth = strokeW;
+      gctx.strokeStyle = strokeColor;
+      gctx.strokeText(ch, 0, 0);
+
+      var grad = gctx.createLinearGradient(0, -fontSize * 0.55, 0, fontSize * 0.55);
+      grad.addColorStop(0, gradTop);
+      grad.addColorStop(0.55, gradMid);
+      grad.addColorStop(1, gradBot);
+      gctx.fillStyle = grad;
+      gctx.fillText(ch, 0, 0);
+
+      spriteCache.pointDigits[ch] = {
+        canvas: off,
+        cssW: cssW,
+        cssH: cssH,
+        adv: adv
+      };
+    }
+
+    spriteCache.pointDigitMeta = {
+      compact: compact,
+      dpr: sDpr,
+      glyphH: cssH,
+      peakScale: 1.24,
+      risePx: compact ? 38 : 46,
+      life: 0.82,
+      slant: 0,
+      tiltRange: 4.4
+    };
+  }
+
+  function warmCanvasFonts() {
+    if (!fxCtx) return;
+    var prewarm = function () {
+      if (!fxCtx) return;
+      clearCalloutSpriteCache();
+      var w = (cachedGeo && cachedGeo.layerWidth) ? cachedGeo.layerWidth : 364;
+      var dpr = fxState.dpr || (isCompactCached ? 1.25 : 1.5);
+      buildPointDigitSprites(dpr);
+      var batch1 = [
+        ['GREAT!', 'multi'],
+        ['COMBO ×2', 'combo'],
+        ['COMBO ×3 ★', 'combo'],
+        ['KỶ LỤC MỚI · NEW BEST!', 'perfect'],
+        ['REVIVE BLAST!', 'perfect']
+      ];
+      for (var i = 0; i < batch1.length; i++) {
+        getOrCreateCalloutSprite(batch1[i][0], batch1[i][1], w, dpr);
+      }
+      setTimeout(function () {
+        if (!fxCtx) return;
+        var w2 = (cachedGeo && cachedGeo.layerWidth) ? cachedGeo.layerWidth : w;
+        var dpr2 = fxState.dpr || dpr;
+        var batch2 = [
+          ['AMAZING!', 'multi'],
+          ['EXCELLENT!', 'multi'],
+          ['UNBELIEVABLE!', 'multi'],
+          ['ALL CLEAR! +300', 'perfect'],
+          ['COMBO ×4 ★', 'combo'],
+          ['COMBO ×5 ★', 'combo']
+        ];
+        for (var j = 0; j < batch2.length; j++) {
+          getOrCreateCalloutSprite(batch2[j][0], batch2[j][1], w2, dpr2);
+        }
+      }, 28);
+    };
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+      document.fonts.ready.then(function () {
+        setTimeout(prewarm, 24);
+      });
+    } else {
+      setTimeout(prewarm, 140);
+    }
   }
 
   function getBoardGeometry(forceRefresh) {
@@ -929,6 +1367,8 @@
       layerHeight: layerRect.height,
       originLeft: firstRect.left,
       originTop: firstRect.top,
+      originRelX: firstRect.left - layerRect.left,
+      originRelY: firstRect.top - layerRect.top,
       cellSize: cellSize,
       gap: gap,
       pitch: pitch,
@@ -942,53 +1382,103 @@
     if (!dom.fxCanvas || !dom.fxLayer) return;
     try {
       if (!fxCtx && typeof dom.fxCanvas.getContext === 'function') {
-        fxCtx = dom.fxCanvas.getContext('2d');
+        fxCtx = dom.fxCanvas.getContext('2d', { alpha: true, desynchronized: true }) ||
+          dom.fxCanvas.getContext('2d');
       }
       if (!fxCtx) return;
 
+      var compact = isCompactCached;
       var layerRect = dom.fxLayer.getBoundingClientRect();
       var canvasRect = dom.fxCanvas.getBoundingClientRect();
-      var cw = canvasRect.width || (layerRect.width + 168);
-      var ch = canvasRect.height || (layerRect.height + 168);
-      var dpr = Math.min(2, (root.devicePixelRatio || 1));
+      var cw = canvasRect.width || (layerRect.width + (compact ? 12 : 112));
+      var ch = canvasRect.height || (layerRect.height + (compact ? 48 : 112));
+      var rawDpr = root.devicePixelRatio || 1;
+      var dpr = compact ? Math.min(1.25, rawDpr) : Math.min(2, rawDpr);
+      var padX = Math.max(0, layerRect.left - canvasRect.left) || (compact ? 6 : 56);
+      var padY = Math.max(0, layerRect.top - canvasRect.top) || (compact ? 36 : 56);
 
-      fxState.padX = Math.max(0, layerRect.left - canvasRect.left) || 84;
-      fxState.padY = Math.max(0, layerRect.top - canvasRect.top) || 84;
+      var sizeChanged = Math.abs(cw - fxState.width) >= 1 || Math.abs(ch - fxState.height) >= 1;
+      var dprChanged = Math.abs(dpr - fxState.dpr) >= 0.05;
+      var padChanged = Math.abs(padX - fxState.padX) >= 1 || Math.abs(padY - fxState.padY) >= 1;
+      var compactChanged = spriteCache.compact !== compact;
+      if (!sizeChanged && !dprChanged && !padChanged && !compactChanged && spriteCache.cellSize > 0) {
+        return;
+      }
+
+      fxState.padX = padX;
+      fxState.padY = padY;
       fxState.width = cw;
       fxState.height = ch;
       fxState.dpr = dpr;
 
       dom.fxCanvas.width = Math.max(1, Math.round(cw * dpr));
       dom.fxCanvas.height = Math.max(1, Math.round(ch * dpr));
+
+      var geo = getBoardGeometry(false);
+      if (geo && geo.cellSize > 1) {
+        buildTileSprites(geo.cellSize, dpr);
+        resizeDragGhostCanvas(geo);
+      }
+      if (dprChanged || compactChanged) {
+        clearCalloutSpriteCache();
+        buildPointDigitSprites(dpr);
+      }
+      spriteCache.compact = compact;
+      if (fxState.preview.active) {
+        fxState.previewDirty = true;
+        ensureMainLoop();
+      }
     } catch (e) {
       fxCtx = null;
     }
   }
 
-  function ensureFxLoop() {
-    if (!fxCtx || fxState.rafId) return;
+  function ensureMainLoop() {
+    if (mainRafId) return;
     if (typeof root.requestAnimationFrame !== 'function') return;
-    fxState.lastTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    fxState.rafId = root.requestAnimationFrame(stepFxFrame);
+    lastLoopTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    mainRafId = root.requestAnimationFrame(mainLoop);
+  }
+
+  function ensureFxLoop() {
+    ensureMainLoop();
+  }
+
+  function mainLoop(now) {
+    mainRafId = null;
+    var dt = lastLoopTime ? (now - lastLoopTime) / 1000 : (1 / 60);
+    if (dt < 0.001) dt = 0.001;
+    else if (dt > 0.04) dt = 0.04;
+    lastLoopTime = now;
+
+    var dragActive = false;
+    if (dragState && dragState.isDragging) {
+      if (dragState.moveDirty) {
+        positionDragGhost(dragState.pendingX, dragState.pendingY);
+        dragState.moveDirty = false;
+      }
+      dragActive = stepDragFrame(dragState, now, dt);
+    }
+
+    var scoreActive = stepNumberTween(scoreTween, now);
+    var bestActive = stepNumberTween(bestTween, now);
+    var fxActive = stepFxFrame(now, dt);
+
+    if (dragActive || scoreActive || bestActive || fxActive) {
+      mainRafId = root.requestAnimationFrame(mainLoop);
+    }
   }
 
   function resetBoardShakeDOM() {
-    var sk = fxState.shake;
-    sk.active = false;
-    sk.lastTx = 0;
-    sk.lastTy = 0;
-    sk.lastRot = 0;
-    sk.lastScale = 1;
+    fxState.shake.active = false;
+    fxState.lastShakeX = NaN;
+    fxState.lastShakeY = NaN;
     if (dom.boardContainer && dom.boardContainer.style.transform) {
       dom.boardContainer.style.transform = '';
     }
   }
 
   function clearFxCanvas() {
-    if (fxState.rafId && typeof root.cancelAnimationFrame === 'function') {
-      root.cancelAnimationFrame(fxState.rafId);
-      fxState.rafId = null;
-    }
     fxState.particles.length = 0;
     fxState.rings.length = 0;
     fxState.beams.length = 0;
@@ -996,6 +1486,12 @@
     fxState.clearingTiles.length = 0;
     fxState.callouts.length = 0;
     fxState.flashAlpha = 0;
+    fxState.borderFlashAlpha = 0;
+    fxState.lastPulseTime = 0;
+    fxState.preview.active = false;
+    fxState.preview.cells = [];
+    fxState.preview.clearCells = [];
+    fxState.previewDirty = false;
     resetBoardShakeDOM();
     if (fxCtx && dom.fxCanvas) {
       fxCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1004,11 +1500,11 @@
   }
 
   function isCompactDevice() {
-    return (root.innerWidth || 800) <= 520;
+    return isCompactCached;
   }
 
   function getMaxParticleBudget() {
-    return isCompactDevice() ? 92 : 136;
+    return isCompactCached ? 48 : 96;
   }
 
   function drawFourPointStarPath(ctx, r) {
@@ -1048,12 +1544,10 @@
   }
 
   function drawBeveledRoundedTile(ctx, x, y, size, colorHex, topHex, botHex, rad, flashAmount) {
-    // Bottom rim silhouette
     drawRoundRectPath(ctx, x, y, size, size, rad);
     ctx.fillStyle = botHex;
     ctx.fill();
 
-    // Top-lit chamfer body
     var rim = Math.max(2, size * 0.085);
     if (size > rim * 2.2) {
       drawRoundRectPath(ctx, x, y, size, size - rim, rad);
@@ -1086,59 +1580,48 @@
     var dy = typeof dirY === 'number' ? dirY : 0;
 
     if (preset === 'place') {
-      // If a heavy clear shake is still going, don't overwrite it with a soft place thud
       if (sk.active && sk.amp > 2 && sk.age < sk.duration * 0.7) return;
       sk.active = true;
       sk.age = 0;
       sk.duration = 0.135;
-      sk.amp = 0.7;
-      sk.rotAmp = 0;
-      sk.scaleKick = -0.009;
-      sk.kickX = dx * 0.8;
-      sk.kickY = 2.4;
-      sk.freq = 26;
+      sk.amp = 0.85;
+      sk.kickX = dx * 0.9;
+      sk.kickY = 2.6;
+      sk.freq = 28;
       sk.decay = 18;
     } else if (preset === 'clear1') {
       sk.active = true;
       sk.age = 0;
       sk.duration = 0.21;
-      sk.amp = 3.8;
-      sk.rotAmp = 0.35;
-      sk.scaleKick = 0.009;
-      sk.kickX = dx * 2.2;
-      sk.kickY = (dy !== 0 ? dy * 2.0 : 2.2);
+      sk.amp = 4.2;
+      sk.kickX = dx * 2.4;
+      sk.kickY = (dy !== 0 ? dy * 2.2 : 2.4);
       sk.freq = 36;
       sk.decay = 13;
     } else if (preset === 'clear2') {
       sk.active = true;
       sk.age = 0;
       sk.duration = 0.28;
-      sk.amp = 6.6;
-      sk.rotAmp = 0.68;
-      sk.scaleKick = 0.015;
-      sk.kickX = dx * 2.8;
-      sk.kickY = (dy !== 0 ? dy * 2.4 : 3.4);
+      sk.amp = 7.0;
+      sk.kickX = dx * 3.0;
+      sk.kickY = (dy !== 0 ? dy * 2.6 : 3.6);
       sk.freq = 38;
       sk.decay = 10.5;
     } else if (preset === 'mega') {
       sk.active = true;
       sk.age = 0;
-      sk.duration = 0.36;
-      sk.amp = 10.4;
-      sk.rotAmp = 1.05;
-      sk.scaleKick = 0.022;
-      sk.kickX = dx * 3.0;
-      sk.kickY = 4.5;
+      sk.duration = 0.34;
+      sk.amp = 10.5;
+      sk.kickX = dx * 3.2;
+      sk.kickY = 4.6;
       sk.freq = 40;
       sk.decay = 8.4;
     } else if (preset === 'gameover') {
       sk.active = true;
       sk.age = 0;
       sk.duration = 0.38;
-      sk.amp = 7.4;
-      sk.rotAmp = 0.32;
-      sk.scaleKick = -0.008;
-      sk.kickX = 4.0;
+      sk.amp = 7.5;
+      sk.kickX = 4.2;
       sk.kickY = 0;
       sk.freq = 42;
       sk.decay = 9.0;
@@ -1149,35 +1632,38 @@
     sk.phaseX = 0.35 + Math.random() * 0.9;
     sk.phaseY = 1.75 + Math.random() * 0.9;
 
-    // Zero-latency frame 0 kick + kick off unified rAF loop
-    var s0 = 1 + sk.scaleKick;
+    // Zero-latency frame 0 pure-translation kick (0 rotation/scale re-rasterization!)
+    var qkx = Math.round(sk.kickX * 2) * 0.5;
+    var qky = Math.round(sk.kickY * 2) * 0.5;
+    fxState.lastShakeX = qkx;
+    fxState.lastShakeY = qky;
     dom.boardContainer.style.transform =
-      'translate3d(' + sk.kickX.toFixed(2) + 'px, ' + sk.kickY.toFixed(2) + 'px, 0) scale(' + s0.toFixed(4) + ')';
-    ensureFxLoop();
+      'translate3d(' + qkx.toFixed(1) + 'px, ' + qky.toFixed(1) + 'px, 0)';
+    ensureMainLoop();
   }
 
   function triggerBoardFlash(alpha, colorHex) {
     if (prefersReducedMotion || !fxCtx) return;
     fxState.flashAlpha = Math.max(fxState.flashAlpha, Math.min(0.32, alpha || 0.16));
     if (colorHex) fxState.flashColor = colorHex;
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function explodeFireworkShell(x, y, baseColor) {
     if (!fxCtx) return;
     var maxBudget = getMaxParticleBudget();
     var room = Math.max(0, maxBudget - fxState.particles.length);
-    var count = Math.min(room, isCompactDevice() ? 22 : 28);
+    var count = Math.min(room, isCompactCached ? 12 : 20);
     var accent = baseColor || FIREWORK_PALETTE[Math.floor(Math.random() * FIREWORK_PALETTE.length)];
     var gold = '#F4C86A';
     var cream = '#FFF4DC';
 
-    spawnShockwave(x, y, 72 + Math.random() * 26, accent, 2.5);
+    spawnShockwave(x, y, 72 + Math.random() * 24, accent, 2.4);
 
     for (var i = 0; i < count; i++) {
       var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.16;
       var ringLayer = i % 3 === 0 ? 0.58 : 1.0;
-      var speed = (135 + Math.random() * 150) * ringLayer;
+      var speed = (135 + Math.random() * 145) * ringLayer;
       var vx = Math.cos(angle) * speed;
       var vy = Math.sin(angle) * speed - 20;
       var col = (i % 4 === 0) ? gold : ((i % 5 === 0) ? cream : accent);
@@ -1191,15 +1677,15 @@
         vy: vy,
         gravity: 230,
         drag: 0.945,
-        size: i % 4 === 0 ? (3.8 + Math.random() * 2.2) : (2.2 + Math.random() * 1.9),
+        size: i % 4 === 0 ? (3.8 + Math.random() * 2.0) : (2.2 + Math.random() * 1.8),
         color: col,
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 8,
         age: 0,
-        life: 0.56 + Math.random() * 0.26
+        life: 0.54 + Math.random() * 0.24
       });
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function drawFxCallouts(dt, dpr, baseTx, baseTy) {
@@ -1213,6 +1699,12 @@
         c.delay -= dt;
         continue;
       }
+      if (c.isLazy) {
+        c.sprite = getOrCreateCalloutSprite(c.text, c.variant, c.layerW, dpr);
+        c.life = c.sprite.life;
+        c.x = Math.max(c.sprite.halfScaledW + 6, Math.min(c.layerW - c.sprite.halfScaledW - 6, c.x));
+        c.isLazy = false;
+      }
       c.age += dt;
       var t = c.age / c.life;
       if (t >= 1) {
@@ -1221,18 +1713,17 @@
         continue;
       }
 
-      // Ballistic upward pop -> smooth hover -> gentle exit drift
+      var sp = c.isPointDigits ? c.meta : c.sprite;
       var scale;
       var alpha;
-      var dy;
       if (t < 0.18) {
         var enter = t / 0.18;
         var overs = 1 - Math.pow(1 - enter, 3);
-        scale = 0.42 + (c.peakScale - 0.42) * overs;
+        scale = 0.42 + (sp.peakScale - 0.42) * overs;
         alpha = Math.min(1, enter * 2.4);
       } else if (t < 0.34) {
         var settle = (t - 0.18) / 0.16;
-        scale = c.peakScale - (c.peakScale - 1.0) * (1 - Math.pow(1 - settle, 2));
+        scale = sp.peakScale - (sp.peakScale - 1.0) * (1 - Math.pow(1 - settle, 2));
         alpha = 1;
       } else if (t < 0.78) {
         scale = 1.0 + 0.018 * Math.sin((t - 0.34) * 14);
@@ -1243,13 +1734,11 @@
         alpha = Math.max(0, 1 - Math.pow(exit, 1.3));
       }
 
-      // Vertical ease-out burst upward
       var riseEase = 1 - Math.pow(1 - t, 2.6);
-      dy = c.y - c.risePx * riseEase;
+      var dy = c.y - sp.risePx * riseEase;
       var curTilt = c.tiltRad * Math.max(0, 1 - t * 2.4);
-      var slant = c.slant || 0;
+      var slant = sp.slant || 0;
 
-      // Apply matrix: translate + tilt + scale + optional geometric slant
       var cos = Math.cos(curTilt) * scale;
       var sin = Math.sin(curTilt) * scale;
       fxCtx.setTransform(
@@ -1261,50 +1750,32 @@
         baseTy + dy * dpr
       );
       fxCtx.globalAlpha = alpha;
-      fxCtx.textAlign = 'center';
-      fxCtx.textBaseline = 'middle';
-      fxCtx.lineJoin = 'round';
-      fxCtx.miterLimit = 2;
-      fxCtx.font = c.font;
-
-      // Extruded drop shadow silhouette for 3D Block Blast pop punch
-      if (c.shadowOffset > 0) {
-        fxCtx.fillStyle = 'rgba(20, 15, 12, 0.44)';
-        fxCtx.fillText(c.text, 0, c.shadowOffset);
-      }
-
-      // Crisp thick charcoal contour outline
-      fxCtx.lineWidth = c.strokeW;
-      fxCtx.strokeStyle = c.strokeColor;
-      fxCtx.strokeText(c.text, 0, 0);
-
-      // Vibrant gradient or crisp ivory/gold fill
-      if (c.gradTop && c.gradBot) {
-        var grad = fxCtx.createLinearGradient(0, -c.fontSize * 0.55, 0, c.fontSize * 0.55);
-        grad.addColorStop(0, c.gradTop);
-        grad.addColorStop(0.55, c.gradMid || c.gradTop);
-        grad.addColorStop(1, c.gradBot);
-        fxCtx.fillStyle = grad;
+      if (c.isPointDigits) {
+        var penX = -c.totalW * 0.5;
+        var glyphs = spriteCache.pointDigits;
+        for (var gi = 0; gi < c.text.length; gi++) {
+          var g = glyphs[c.text.charAt(gi)];
+          if (!g) continue;
+          fxCtx.drawImage(
+            g.canvas,
+            penX + g.adv * 0.5 - g.cssW * 0.5,
+            -g.cssH * 0.5,
+            g.cssW,
+            g.cssH
+          );
+          penX += g.adv;
+        }
       } else {
-        fxCtx.fillStyle = c.fillColor;
+        fxCtx.drawImage(sp.canvas, -sp.cssW * 0.5, -sp.cssH * 0.5, sp.cssW, sp.cssH);
       }
-      fxCtx.fillText(c.text, 0, 0);
     }
 
     fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
     fxCtx.globalAlpha = 1;
   }
 
-  function stepFxFrame(now) {
-    fxState.rafId = null;
-    if (!fxCtx || !dom.fxCanvas) return;
-
-    var dt = fxState.lastTime ? (now - fxState.lastTime) / 1000 : (1 / 60);
-    if (dt < 0.001) dt = 0.001;
-    else if (dt > 0.04) dt = 0.04;
-    fxState.lastTime = now;
-
-    // Procedural GPU Spring Camera Shake on boardContainer (zero double-rAF lag)
+  function stepFxFrame(now, dt) {
+    // 1. Pure-translation GPU shake on boardContainer (zero rotate/scale re-raster, 0.5px quantized!)
     var sk = fxState.shake;
     if (sk.active && dom.boardContainer) {
       sk.age += dt;
@@ -1317,20 +1788,56 @@
         var w = sk.freq * env + sk.freq * 0.55;
         var sx = (sk.kickX * Math.exp(-16 * t) + sk.amp * Math.sin(t * w + sk.phaseX) * env) * fadeTail;
         var sy = (sk.kickY * Math.exp(-15 * t) + sk.amp * 0.72 * Math.cos(t * w * 1.12 + sk.phaseY) * env) * fadeTail;
-        var sRot = sk.rotAmp * Math.sin(t * w * 0.85) * env * fadeTail;
-        var sScale = 1 + sk.scaleKick * Math.exp(-14 * t) * Math.cos(t * 24) * fadeTail;
-        dom.boardContainer.style.transform =
-          'translate3d(' + sx.toFixed(2) + 'px, ' + sy.toFixed(2) + 'px, 0) rotate(' + sRot.toFixed(2) + 'deg) scale(' + sScale.toFixed(4) + ')';
+        var qx = Math.round(sx * 2) * 0.5;
+        var qy = Math.round(sy * 2) * 0.5;
+        if (qx !== fxState.lastShakeX || qy !== fxState.lastShakeY) {
+          fxState.lastShakeX = qx;
+          fxState.lastShakeY = qy;
+          dom.boardContainer.style.transform =
+            'translate3d(' + qx.toFixed(1) + 'px, ' + qy.toFixed(1) + 'px, 0)';
+        }
       }
     }
 
+    if (!fxCtx || !dom.fxCanvas) {
+      return sk.active;
+    }
+
+    var hasWillClearPulse = fxState.preview.active && fxState.preview.clearCells.length > 0;
+    var hasActiveEffects =
+      fxState.flashAlpha > 0.004 ||
+      fxState.borderFlashAlpha > 0.004 ||
+      fxState.clearingTiles.length > 0 ||
+      fxState.particles.length > 0 ||
+      fxState.rings.length > 0 ||
+      fxState.beams.length > 0 ||
+      fxState.rockets.length > 0 ||
+      fxState.callouts.length > 0;
+
+    if (!fxState.previewDirty && !hasWillClearPulse && !hasActiveEffects) {
+      return sk.active;
+    }
+
+    if (!fxState.previewDirty && !hasActiveEffects && hasWillClearPulse) {
+      if (now - fxState.lastPulseTime < 50) {
+        return true;
+      }
+    }
+    if (hasWillClearPulse) {
+      fxState.lastPulseTime = now;
+    }
+
+    fxState.previewDirty = false;
     var dpr = fxState.dpr || 1;
     var padX = fxState.padX;
     var padY = fxState.padY;
     var baseTx = dpr * padX;
     var baseTy = dpr * padY;
     var transformed = false;
-    var cornerRad = isCompactDevice() ? 5.5 : 7.0;
+    var geo = cachedGeo || getBoardGeometry(false);
+    if (geo && geo.cellSize > 1 && Math.abs(geo.cellSize - spriteCache.cellSize) > 0.4) {
+      buildTileSprites(geo.cellSize, dpr);
+    }
 
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fxCtx.clearRect(0, 0, fxState.width, fxState.height);
@@ -1338,30 +1845,82 @@
 
     var i, arr;
 
-    // Brief warm screen flash bloom across board frame on multi/combo/all-clear
-    if (fxState.flashAlpha > 0.004 && cachedGeo) {
+    // A. Canvas-rendered Placement Preview & Pulsing Will-Clear Highlights (0 DOM style recalcs!)
+    if (fxState.preview.active && geo && spriteCache.cellSize > 0) {
+      var prevColor = fxState.preview.color;
+      var pSprite = spriteCache.previews[prevColor];
+      var wSprite = spriteCache.willClears[prevColor];
+      var cSize = geo.cellSize;
+      var pitch = geo.pitch;
+      var oX = geo.originRelX;
+      var oY = geo.originRelY;
+
+      if (pSprite && fxState.preview.cells.length > 0) {
+        fxCtx.globalAlpha = 1;
+        var pCells = fxState.preview.cells;
+        for (i = 0; i < pCells.length; i++) {
+          fxCtx.drawImage(pSprite, oX + pCells[i].col * pitch, oY + pCells[i].row * pitch, cSize, cSize);
+        }
+      }
+
+      if (wSprite && fxState.preview.clearCells.length > 0) {
+        fxCtx.globalAlpha = 0.68 + 0.32 * (0.5 + 0.5 * Math.sin(now * 0.015));
+        var wCells = fxState.preview.clearCells;
+        for (i = 0; i < wCells.length; i++) {
+          fxCtx.drawImage(wSprite, oX + wCells[i].col * pitch, oY + wCells[i].row * pitch, cSize, cSize);
+        }
+      }
+      fxCtx.globalAlpha = 1;
+    }
+
+    // B. Brief warm screen flash bloom across board frame on multi/combo/all-clear
+    if (fxState.flashAlpha > 0.004 && geo) {
       fxCtx.globalAlpha = fxState.flashAlpha;
       fxCtx.fillStyle = fxState.flashColor || '#FFF6E2';
       drawRoundRectPath(
         fxCtx,
-        cachedGeo.boardOffsetLeft,
-        cachedGeo.boardOffsetTop,
-        cachedGeo.boardWidth,
-        cachedGeo.boardHeight,
+        geo.boardOffsetLeft,
+        geo.boardOffsetTop,
+        geo.boardWidth,
+        geo.boardHeight,
         10
       );
       fxCtx.fill();
-      fxState.flashAlpha = Math.max(0, fxState.flashAlpha - dt * 2.1);
+      fxState.flashAlpha = Math.max(0, fxState.flashAlpha - dt * 2.2);
     }
 
-    // 0. Canvas 2D rounded beveled 3D clearing tiles (0ms DOM lockout!)
+    // C. Expanding luminous border ring flash on combo/all-clear (0 DOM pseudo-element layer rebuild!)
+    if (fxState.borderFlashAlpha > 0.004 && geo) {
+      var expand = (1 - fxState.borderFlashAlpha) * 8;
+      fxCtx.globalAlpha = fxState.borderFlashAlpha;
+      fxCtx.strokeStyle = fxState.borderFlashColor || '#D47353';
+      fxCtx.lineWidth = 2.5;
+      drawRoundRectPath(
+        fxCtx,
+        geo.boardOffsetLeft - 3 - expand,
+        geo.boardOffsetTop - 3 - expand,
+        geo.boardWidth + 6 + expand * 2,
+        geo.boardHeight + 6 + expand * 2,
+        16
+      );
+      fxCtx.stroke();
+      fxState.borderFlashAlpha = Math.max(0, fxState.borderFlashAlpha - dt * 2.1);
+    }
+
+    // 0. Canvas 2D sprite-blitted rounded beveled clearing tiles (0 path draws per frame!)
     arr = fxState.clearingTiles;
     for (i = arr.length - 1; i >= 0; i--) {
       var ct = arr[i];
+      var tSprite = spriteCache.tiles[ct.colorKey] || spriteCache.tiles.terracotta;
+      if (!tSprite) {
+        arr[i] = arr[arr.length - 1];
+        arr.pop();
+        continue;
+      }
       if (ct.delay > 0) {
         ct.delay -= dt;
         fxCtx.globalAlpha = 1;
-        drawBeveledRoundedTile(fxCtx, ct.x, ct.y, ct.size, ct.colorHex, ct.topHex, ct.botHex, cornerRad, 0);
+        fxCtx.drawImage(tSprite, ct.x, ct.y, ct.size, ct.size);
         continue;
       }
       ct.age += dt;
@@ -1377,7 +1936,7 @@
         : (1.16 * (1 - Math.pow((ctt - 0.24) / 0.76, 1.35)));
       if (scale < 0.08) scale = 0.08;
       var cAlpha = ctt < 0.28 ? 1.0 : Math.max(0, 1 - (ctt - 0.28) / 0.72);
-      var flashAmt = ctt < 0.28 ? (1 - ctt / 0.28) * 0.68 : 0;
+      var flashAmt = ctt < 0.28 ? (1 - ctt / 0.28) * 0.64 : 0;
 
       if (ctt > 0.2) {
         ct.cx += ct.vx * dt;
@@ -1401,33 +1960,21 @@
           baseTy + ct.cy * dpr
         );
         transformed = true;
-        drawBeveledRoundedTile(
-          fxCtx,
-          -half,
-          -half,
-          drawSize,
-          ct.colorHex,
-          ct.topHex,
-          ct.botHex,
-          cornerRad * scale,
-          flashAmt
-        );
+        fxCtx.drawImage(tSprite, -half, -half, drawSize, drawSize);
+        if (flashAmt > 0.04 && spriteCache.flashTile) {
+          fxCtx.globalAlpha = cAlpha * flashAmt;
+          fxCtx.drawImage(spriteCache.flashTile, -half, -half, drawSize, drawSize);
+        }
       } else {
         if (transformed) {
           fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
           transformed = false;
         }
-        drawBeveledRoundedTile(
-          fxCtx,
-          ct.cx - half,
-          ct.cy - half,
-          drawSize,
-          ct.colorHex,
-          ct.topHex,
-          ct.botHex,
-          cornerRad * scale,
-          flashAmt
-        );
+        fxCtx.drawImage(tSprite, ct.cx - half, ct.cy - half, drawSize, drawSize);
+        if (flashAmt > 0.04 && spriteCache.flashTile) {
+          fxCtx.globalAlpha = cAlpha * flashAmt;
+          fxCtx.drawImage(spriteCache.flashTile, ct.cx - half, ct.cy - half, drawSize, drawSize);
+        }
       }
     }
 
@@ -1547,7 +2094,7 @@
       }
     }
 
-    // 4. Particles (rounded ceramic shards, firework comet sparks, twinkling stars, O(1) swap-pop)
+    // 4. Particles (cached shard/star sprites + spark trails, O(1) swap-pop)
     var dragPow60 = Math.pow(0.94, dt * 60);
     fxCtx.lineCap = 'round';
     arr = fxState.particles;
@@ -1584,6 +2131,19 @@
         fxCtx.moveTo(p.px, p.py);
         fxCtx.lineTo(p.x, p.y);
         fxCtx.stroke();
+      } else if (p.kind !== 'star' && isCompactCached) {
+        if (transformed) {
+          fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+          transformed = false;
+        }
+        var curSMob = p.size * (1 - pt * 0.42);
+        var shardImgMob = spriteCache.shards[p.colorKey] || spriteCache.shards[p.color] || spriteCache.shards.terracotta;
+        if (shardImgMob) {
+          fxCtx.drawImage(shardImgMob, p.x - curSMob * 0.5, p.y - curSMob * 0.5, curSMob, curSMob);
+        } else {
+          fxCtx.fillStyle = p.color;
+          fxCtx.fillRect(p.x - curSMob * 0.5, p.y - curSMob * 0.5, curSMob, curSMob);
+        }
       } else {
         var cos = Math.cos(p.rot);
         var sin = Math.sin(p.rot);
@@ -1596,14 +2156,24 @@
           baseTy + p.y * dpr
         );
         transformed = true;
-        fxCtx.fillStyle = p.color;
         if (p.kind === 'star') {
-          var starR = p.size * (0.75 + 0.38 * Math.sin(p.age * 24));
-          drawFourPointStarPath(fxCtx, starR);
+          var starD = p.size * 2 * (0.75 + 0.38 * Math.sin(p.age * 24));
+          var starImg = spriteCache.stars[p.color] || spriteCache.stars['#F4C86A'];
+          if (starImg) {
+            fxCtx.drawImage(starImg, -starD * 0.5, -starD * 0.5, starD, starD);
+          } else {
+            fxCtx.fillStyle = p.color;
+            drawFourPointStarPath(fxCtx, starD * 0.5);
+          }
         } else {
           var curS = p.size * (1 - pt * 0.42);
-          drawRoundRectPath(fxCtx, -curS * 0.5, -curS * 0.5, curS, curS, Math.max(1.2, curS * 0.26));
-          fxCtx.fill();
+          var shardImg = spriteCache.shards[p.colorKey] || spriteCache.shards[p.color] || spriteCache.shards.terracotta;
+          if (shardImg) {
+            fxCtx.drawImage(shardImg, -curS * 0.5, -curS * 0.5, curS, curS);
+          } else {
+            fxCtx.fillStyle = p.color;
+            fxCtx.fillRect(-curS * 0.5, -curS * 0.5, curS, curS);
+          }
         }
       }
     }
@@ -1613,35 +2183,36 @@
       transformed = false;
     }
 
-    // 5. Crisp 120fps Arcade Callouts ("chữ bắn lên" on top layer)
+    // 5. Crisp 120fps Sprite-Cached Arcade Callouts ("chữ bắn lên")
     drawFxCallouts(dt, dpr, baseTx, baseTy);
 
     fxCtx.globalAlpha = 1;
 
-    if (
-      fxState.shake.active ||
+    return (
+      sk.active ||
+      hasWillClearPulse ||
       fxState.flashAlpha > 0.004 ||
+      fxState.borderFlashAlpha > 0.004 ||
       fxState.clearingTiles.length > 0 ||
       fxState.particles.length > 0 ||
       fxState.rings.length > 0 ||
       fxState.beams.length > 0 ||
       fxState.rockets.length > 0 ||
       fxState.callouts.length > 0
-    ) {
-      fxState.rafId = root.requestAnimationFrame(stepFxFrame);
-    }
+    );
   }
 
   function spawnClearingTilesFx(clearedCells, fallbackColor, centerCell, geo) {
     if (!fxCtx || !geo || !clearedCells || clearedCells.length === 0) return;
-    var baseX = geo.originLeft - geo.layerLeft;
-    var baseY = geo.originTop - geo.layerTop;
+    buildTileSprites(geo.cellSize, fxState.dpr || 1);
+    var baseX = geo.originRelX;
+    var baseY = geo.originRelY;
     var refR = centerCell ? centerCell.row : 3.5;
     var refC = centerCell ? centerCell.col : 3.5;
 
     for (var i = 0; i < clearedCells.length; i++) {
       var cc = clearedCells[i];
-      var colName = cc.color || fallbackColor;
+      var colName = cc.color || fallbackColor || 'terracotta';
       var x = baseX + cc.col * geo.pitch;
       var y = baseY + cc.row * geo.pitch;
       var dr = cc.row - refR;
@@ -1656,9 +2227,7 @@
         cx: x + geo.cellSize * 0.5,
         cy: y + geo.cellSize * 0.5,
         size: geo.cellSize,
-        colorHex: TILE_HEX[colName] || '#D47353',
-        topHex: TILE_TOP_HEX[colName] || 'rgba(255, 252, 245, 0.34)',
-        botHex: TILE_BOT_HEX[colName] || 'rgba(20, 16, 12, 0.24)',
+        colorKey: colName,
         vx: dc * invDist * pushSpeed + (Math.random() - 0.5) * 14,
         vy: dr * invDist * pushSpeed + (Math.random() - 0.5) * 14 - 8,
         rot: 0,
@@ -1668,7 +2237,7 @@
         life: 0.25
       });
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function spawnShockwave(x, y, endRadius, colorHex, lineWidth) {
@@ -1683,14 +2252,14 @@
       age: 0,
       life: 0.42
     });
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function spawnClearBeams(clearRows, clearCols, colorName, geo, centerCell) {
     if (!fxCtx || !geo) return;
     var hex = TILE_HEX[colorName] || '#D47353';
-    var startX = geo.originLeft - geo.layerLeft;
-    var startY = geo.originTop - geo.layerTop;
+    var startX = geo.originRelX;
+    var startY = geo.originRelY;
     var boardSpan = 8 * geo.cellSize + 7 * geo.gap;
     var endX = startX + boardSpan;
     var endY = startY + boardSpan;
@@ -1725,16 +2294,17 @@
         });
       }
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function spawnPlaceSparks(placedCells, colorName, geo) {
     if (!fxCtx || !geo || !placedCells || placedCells.length === 0) return;
+    buildTileSprites(geo.cellSize, fxState.dpr || 1);
     var maxBudget = getMaxParticleBudget();
     var hex = TILE_HEX[colorName] || '#D47353';
     var topHex = TILE_TOP_HEX[colorName] || '#F4C86A';
-    var baseX = geo.originLeft - geo.layerLeft + geo.cellSize * 0.5;
-    var baseY = geo.originTop - geo.layerTop + geo.cellSize * 0.5;
+    var baseX = geo.originRelX + geo.cellSize * 0.5;
+    var baseY = geo.originRelY + geo.cellSize * 0.5;
 
     var sumX = 0;
     var sumY = 0;
@@ -1766,38 +2336,42 @@
         gravity: 190,
         drag: 0.91,
         size: p === 0 ? 3.8 : (3.0 + Math.random() * 2.2),
-        color: p % 2 === 0 ? topHex : hex,
+        color: p === 0 ? '#F4C86A' : hex,
+        colorKey: colorName || 'terracotta',
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 9,
         age: 0,
         life: 0.24 + Math.random() * 0.1
       });
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function spawnCeramicParticles(cells, isRevive) {
     if (!fxCtx || !cells || cells.length === 0) return;
     var geo = getBoardGeometry();
-    var baseX = geo.originLeft - geo.layerLeft + geo.cellSize / 2;
-    var baseY = geo.originTop - geo.layerTop + geo.cellSize / 2;
-    var maxCells = Math.min(cells.length, 30);
-    var perCell = (cells.length > 18 || isCompactDevice()) ? 2 : 3;
+    buildTileSprites(geo.cellSize, fxState.dpr || 1);
+    var baseX = geo.originRelX + geo.cellSize / 2;
+    var baseY = geo.originRelY + geo.cellSize / 2;
+    var maxCells = Math.min(cells.length, 28);
+    var perCell = (cells.length > 18 || isCompactCached) ? 2 : 3;
     var maxBudget = getMaxParticleBudget();
 
     for (var i = 0; i < maxCells; i++) {
       if (fxState.particles.length >= maxBudget) break;
       var item = cells[i];
+      var colName = isRevive ? 'terracotta' : (item.color || 'terracotta');
       var cx = baseX + item.col * geo.pitch;
       var cy = baseY + item.row * geo.pitch;
-      var hex = isRevive ? '#D47353' : (TILE_HEX[item.color] || '#D47353');
+      var hex = isRevive ? '#D47353' : (TILE_HEX[colName] || '#D47353');
 
       for (var p = 0; p < perCell; p++) {
         if (fxState.particles.length >= maxBudget) break;
         var angle = (Math.PI * 2 * (p + Math.random())) / perCell;
         var speed = 82 + Math.random() * 125;
+        var isStar = p === 0 && (isRevive || i % 3 === 0);
         fxState.particles.push({
-          kind: (p === 0 && (isRevive || i % 3 === 0)) ? 'star' : 'shard',
+          kind: isStar ? 'star' : 'shard',
           x: cx,
           y: cy,
           px: cx,
@@ -1806,16 +2380,17 @@
           vy: Math.sin(angle) * speed - 38,
           gravity: 265,
           drag: 0.93,
-          size: (p === 0 && i % 3 === 0) ? (4.4 + Math.random() * 2.2) : (4.8 + Math.random() * 4.0),
+          size: isStar ? (4.4 + Math.random() * 2.0) : (4.8 + Math.random() * 3.8),
           color: (p === 2 && isRevive) ? '#F4C86A' : (p === 0 && i % 4 === 0 ? '#F4C86A' : hex),
+          colorKey: (p === 2 && isRevive) || (p === 0 && i % 4 === 0) ? '#F4C86A' : colName,
           rot: Math.random() * Math.PI,
           vrot: (Math.random() - 0.5) * 13,
           age: 0,
-          life: 0.38 + Math.random() * 0.18
+          life: 0.36 + Math.random() * 0.16
         });
       }
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function spawnFireworks(originX, originY, shellCount, intensity) {
@@ -1823,15 +2398,16 @@
     var geo = getBoardGeometry();
     var w = geo.layerWidth || 380;
     var h = geo.layerHeight || 380;
-    var count = Math.max(1, Math.min(5, shellCount || 2));
+    var count = Math.max(1, Math.min(isCompactCached ? 3 : 5, shellCount || 2));
 
-    // Immediate celebratory burst near center
     explodeFireworkShell(originX, originY, FIREWORK_PALETTE[0]);
     Sound.playFirework(intensity || 1);
 
-    // Launch staggered high sky shells across upper half & halo of board
-    for (var s = 0; s < count - 1; s++) {
-      var spread = count > 2 ? ((s / (count - 2)) - 0.5) * 0.72 : (s === 0 ? -0.26 : 0.26);
+    var maxPending = isCompactCached ? 3 : 5;
+    var room = Math.max(0, maxPending - fxState.rockets.length);
+    var launchCount = Math.min(count - 1, room);
+    for (var s = 0; s < launchCount; s++) {
+      var spread = launchCount > 1 ? ((s / (launchCount - 1)) - 0.5) * 0.68 : (s === 0 ? -0.26 : 0.26);
       var tx = w * (0.5 + spread) + (Math.random() - 0.5) * 24;
       var ty = h * (0.04 + Math.random() * 0.28) - 18;
       var color = FIREWORK_PALETTE[(s + 1) % FIREWORK_PALETTE.length];
@@ -1851,7 +2427,7 @@
         intensity: intensity || 1
       });
     }
-    ensureFxLoop();
+    ensureMainLoop();
   }
 
   function triggerBoardComboImpact(withFlash, withBump) {
@@ -1860,104 +2436,77 @@
       restartCssAnim(dom.boardContainer, 'is-impact-bump', 'impactBump', 260);
     }
     if (withFlash) {
-      restartCssAnim(dom.boardContainer, 'is-combo-flash', 'comboFlash', 500);
+      fxState.borderFlashAlpha = 0.85;
+      fxState.borderFlashColor = '#D47353';
       triggerBoardFlash(0.18, '#FFF5DC');
+      ensureMainLoop();
     }
   }
 
   function spawnCallout(text, xPx, yPx, variant, delaySec) {
     if (!fxCtx) return;
-    var compact = isCompactDevice();
     var geo = cachedGeo || getBoardGeometry();
     var layerW = geo.layerWidth || 380;
     var layerH = geo.layerHeight || 380;
+    var compact = isCompactCached;
+    var delay = Math.max(0, delaySec || 0);
+    var txtStr = String(text || '');
 
-    var fontSize = compact ? 20 : 23;
-    var fontFamily = '"JetBrains Mono", ui-monospace, monospace';
-    var fontWeight = '800';
-    var strokeW = 4.6;
-    var strokeColor = '#1F1E1D';
-    var fillColor = '#FFFDF7';
-    var gradTop = '#FFFDF8';
-    var gradMid = '#F8E3B8';
-    var gradBot = '#E8A872';
-    var shadowOffset = 2.6;
-    var peakScale = 1.24;
-    var life = 0.82;
-    var risePx = compact ? 38 : 46;
-    var tiltRad = ((Math.random() - 0.5) * 4.4) * (Math.PI / 180);
-    var slant = 0;
+    var pointMeta = spriteCache.pointDigitMeta;
+    if (variant === 'points' && pointMeta && pointMeta.compact === compact) {
+      var sumAdv = 0;
+      var allFound = txtStr.length > 0;
+      for (var pi = 0; pi < txtStr.length; pi++) {
+        var g = spriteCache.pointDigits[txtStr.charAt(pi)];
+        if (!g) {
+          allFound = false;
+          break;
+        }
+        sumAdv += g.adv;
+      }
+      if (allFound) {
+        var halfW = sumAdv * pointMeta.peakScale * 0.5;
+        var clampedX = Math.max(halfW + 6, Math.min(layerW - halfW - 6, xPx));
+        var clampedY = Math.max(26, Math.min(layerH - 22, yPx));
+        var tiltRad = ((Math.random() - 0.5) * pointMeta.tiltRange) * (Math.PI / 180);
 
-    if (variant === 'multi') {
-      fontSize = compact ? 25 : 29;
-      fontFamily = '"Be Vietnam Pro", sans-serif';
-      fontWeight = '700';
-      strokeW = 5.6;
-      strokeColor = '#281B16';
-      gradTop = '#FFF5C4';
-      gradMid = '#F4BD58';
-      gradBot = '#D96D49';
-      shadowOffset = 3.2;
-      peakScale = 1.3;
-      life = 1.0;
-      risePx = compact ? 42 : 52;
-      tiltRad = ((Math.random() < 0.5 ? -1 : 1) * (2.6 + Math.random() * 1.4)) * (Math.PI / 180);
-      slant = -0.1;
-    } else if (variant === 'combo') {
-      fontSize = compact ? 22 : 25;
-      fontFamily = '"Be Vietnam Pro", sans-serif';
-      fontWeight = '700';
-      strokeW = 5.0;
-      strokeColor = '#231A16';
-      gradTop = '#FFF6D4';
-      gradMid = '#F6C95E';
-      gradBot = '#E2814C';
-      shadowOffset = 2.8;
-      peakScale = 1.28;
-      life = 0.96;
-      risePx = compact ? 40 : 48;
-      tiltRad = ((Math.random() - 0.5) * 3.8) * (Math.PI / 180);
-      slant = -0.07;
-    } else if (variant === 'perfect') {
-      fontSize = compact ? 24 : 28;
-      fontFamily = '"Be Vietnam Pro", sans-serif';
-      fontWeight = '700';
-      strokeW = 5.6;
-      strokeColor = '#251814';
-      gradTop = '#FFFFFF';
-      gradMid = '#FFE17A';
-      gradBot = '#E27A4E';
-      shadowOffset = 3.2;
-      peakScale = 1.34;
-      life = 1.18;
-      risePx = compact ? 46 : 56;
-      tiltRad = 0;
-      slant = -0.08;
+        for (var ci = 0; ci < fxState.callouts.length; ci++) {
+          var prevC = fxState.callouts[ci];
+          if (Math.abs(prevC.x - clampedX) < 76 && Math.abs(prevC.y - clampedY) < 28) {
+            prevC.y -= 28;
+          }
+        }
+
+        fxState.callouts.push({
+          isPointDigits: true,
+          text: txtStr,
+          totalW: sumAdv,
+          meta: pointMeta,
+          x: clampedX,
+          y: clampedY,
+          tiltRad: tiltRad,
+          delay: delay,
+          age: 0,
+          life: pointMeta.life
+        });
+        ensureMainLoop();
+        return;
+      }
     }
 
-    var fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
-    fxCtx.font = fontStr;
-    var measuredW = fxCtx.measureText(text).width * peakScale;
-    var maxSafeW = layerW - 14;
-    if (measuredW > maxSafeW && measuredW > 0) {
-      var fitRatio = maxSafeW / measuredW;
-      fontSize = Math.max(14, Math.floor(fontSize * fitRatio));
-      fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
-      measuredW = maxSafeW;
-    }
+    var key = (variant || 'points') + '|' + txtStr + '|' + (compact ? 'c' : 'd');
+    var sprite = spriteCache.callouts[key];
+    var estHalfW = sprite ? sprite.halfScaledW : (compact ? 72 : 84);
+    var cX = Math.max(estHalfW + 6, Math.min(layerW - estHalfW - 6, xPx));
+    var cY = Math.max(26, Math.min(layerH - 22, yPx));
+    var cTiltRange = sprite ? sprite.tiltRange : (variant === 'perfect' ? 0 : (variant === 'multi' ? 6.5 : 4.2));
+    var cTiltRad = ((Math.random() - 0.5) * cTiltRange) * (Math.PI / 180);
 
-    var halfW = measuredW * 0.5;
-    var clampedX = Math.max(halfW + 6, Math.min(layerW - halfW - 6, xPx));
-    var minY = 26;
-    var maxY = layerH - 22;
-    var clampedY = Math.max(minY, Math.min(maxY, yPx));
-
-    // Tiny star burst right on major / combo text pop
     if ((variant === 'multi' || variant === 'perfect' || variant === 'combo') && fxState.particles.length < getMaxParticleBudget()) {
       for (var s = 0; s < 4; s++) {
         var ang = (Math.PI * 2 * s) / 4 + 0.4;
-        var sx = clampedX + Math.cos(ang) * Math.min(halfW * 0.65, 34);
-        var sy = clampedY + Math.sin(ang) * 14;
+        var sx = cX + Math.cos(ang) * Math.min(estHalfW * 0.65, 34);
+        var sy = cY + Math.sin(ang) * 14;
         fxState.particles.push({
           kind: 'star',
           x: sx,
@@ -1978,36 +2527,43 @@
       }
     }
 
-    // Prevent rapid back-to-back clears from overlapping previous active callouts
-    for (var ci = 0; ci < fxState.callouts.length; ci++) {
-      var prevC = fxState.callouts[ci];
-      if (Math.abs(prevC.x - clampedX) < 76 && Math.abs(prevC.y - clampedY) < 28) {
-        prevC.y -= 28;
+    for (var cj = 0; cj < fxState.callouts.length; cj++) {
+      var prevCJ = fxState.callouts[cj];
+      if (Math.abs(prevCJ.x - cX) < 76 && Math.abs(prevCJ.y - cY) < 28) {
+        prevCJ.y -= 28;
       }
     }
 
-    fxState.callouts.push({
-      text: text,
-      x: clampedX,
-      y: clampedY,
-      font: fontStr,
-      fontSize: fontSize,
-      strokeW: strokeW,
-      strokeColor: strokeColor,
-      fillColor: fillColor,
-      gradTop: gradTop,
-      gradMid: gradMid,
-      gradBot: gradBot,
-      shadowOffset: shadowOffset,
-      peakScale: peakScale,
-      tiltRad: tiltRad,
-      slant: slant,
-      risePx: risePx,
-      delay: Math.max(0, delaySec || 0),
-      age: 0,
-      life: life
-    });
-    ensureFxLoop();
+    if (!sprite && delay > 0) {
+      fxState.callouts.push({
+        isLazy: true,
+        sprite: null,
+        text: txtStr,
+        variant: variant,
+        layerW: layerW,
+        x: cX,
+        y: cY,
+        tiltRad: cTiltRad,
+        delay: delay,
+        age: 0,
+        life: variant === 'perfect' ? 1.18 : (variant === 'multi' ? 1.0 : 0.96)
+      });
+    } else {
+      if (!sprite) {
+        sprite = getOrCreateCalloutSprite(txtStr, variant, layerW, fxState.dpr || 1.25);
+        cX = Math.max(sprite.halfScaledW + 6, Math.min(layerW - sprite.halfScaledW - 6, xPx));
+      }
+      fxState.callouts.push({
+        sprite: sprite,
+        x: cX,
+        y: cY,
+        tiltRad: cTiltRad,
+        delay: delay,
+        age: 0,
+        life: sprite.life
+      });
+    }
+    ensureMainLoop();
   }
 
   function getCellCenterRelative(row, col) {
@@ -2046,53 +2602,97 @@
 
   // ---------- Unified Pointer Drag & Drop (Instant Pickup + Forgiving Snap + Coalesced Tracking) ----------
 
-  function initDragGhostPool() {
-    if (!dom.dragGhost) return;
-    dom.dragGhost.innerHTML = '';
-    ghostCellPool = [];
-    for (var i = 0; i < 9; i++) {
-      var cell = document.createElement('div');
-      cell.className = 'ghost-cell';
-      cell.hidden = true;
-      dom.dragGhost.appendChild(cell);
-      ghostCellPool.push(cell);
+  function initDragGhostCanvas() {
+    if (!dom.dragGhost || !dom.dragGhostCanvas) return;
+    try {
+      ghostCtx = dom.dragGhostCanvas.getContext('2d', { alpha: true }) ||
+        dom.dragGhostCanvas.getContext('2d');
+    } catch (e) {
+      ghostCtx = null;
     }
+    dom.dragGhost.classList.remove('is-visible', 'is-returning');
+    dom.dragGhost.style.transform = 'translate3d(-9999px, -9999px, 0)';
+  }
+
+  function resizeDragGhostCanvas(geo) {
+    if (!dom.dragGhost || !dom.dragGhostCanvas || !geo || geo.cellSize <= 1) return;
+    if (!ghostCtx) {
+      initDragGhostCanvas();
+    }
+    var boxCss = Math.ceil(5 * geo.cellSize + 4 * geo.gap + 36);
+    var rawDpr = root.devicePixelRatio || 1;
+    var dpr = isCompactCached ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
+    if (Math.abs(boxCss - ghostBoxCss) < 1 && Math.abs(dpr - ghostDpr) < 0.05) {
+      return;
+    }
+    ghostBoxCss = boxCss;
+    ghostDpr = dpr;
+    dom.dragGhost.style.width = boxCss + 'px';
+    dom.dragGhost.style.height = boxCss + 'px';
+    dom.dragGhostCanvas.width = Math.max(1, Math.round(boxCss * dpr));
+    dom.dragGhostCanvas.height = Math.max(1, Math.round(boxCss * dpr));
   }
 
   function buildDragGhost(piece, geo) {
     var ghost = dom.dragGhost;
-    if (ghostCellPool.length < 9) {
-      initDragGhostPool();
-    }
-    ghost.classList.remove('is-returning');
-    ghost.style.opacity = '1';
-
     var width = piece.cols * geo.cellSize + Math.max(0, piece.cols - 1) * geo.gap;
     var height = piece.rows * geo.cellSize + Math.max(0, piece.rows - 1) * geo.gap;
 
-    ghost.style.display = 'grid';
-    ghost.style.gridTemplateColumns = 'repeat(' + piece.cols + ', ' + geo.cellSize + 'px)';
-    ghost.style.gridTemplateRows = 'repeat(' + piece.rows + ', ' + geo.cellSize + 'px)';
-    ghost.style.gap = geo.gap + 'px';
-    ghost.style.width = width + 'px';
-    ghost.style.height = height + 'px';
+    if (!ghostCtx || ghostBoxCss < Math.max(width, height) + 24) {
+      resizeDragGhostCanvas(geo);
+    }
+    if (Math.abs(geo.cellSize - spriteCache.cellSize) > 0.4) {
+      buildTileSprites(geo.cellSize, fxState.dpr || ghostDpr);
+    }
 
-    var tileCls = 'ghost-cell tile-' + piece.color;
-    var cells = piece.cells;
-    for (var i = 0; i < ghostCellPool.length; i++) {
-      var tile = ghostCellPool[i];
-      if (i < cells.length) {
-        tile.className = tileCls;
-        tile.style.gridRow = String(cells[i][0] + 1);
-        tile.style.gridColumn = String(cells[i][1] + 1);
-        tile.hidden = false;
-      } else {
-        tile.hidden = true;
+    var offsetX = (ghostBoxCss - width) * 0.5;
+    var offsetY = (ghostBoxCss - height) * 0.5;
+
+    if (ghostCtx) {
+      var dpr = ghostDpr || 1;
+      ghostCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ghostCtx.clearRect(0, 0, ghostBoxCss, ghostBoxCss);
+
+      var tileSprite = spriteCache.tiles[piece.color];
+      var cells = piece.cells;
+      var pitch = geo.pitch;
+      var cellSize = geo.cellSize;
+      var fallbackHex = TILE_HEX[piece.color] || '#D47353';
+      var shadowRad = isCompactCached ? 5.5 : 7.0;
+
+      ghostCtx.fillStyle = 'rgba(20, 20, 19, 0.11)';
+      for (var i = 0; i < cells.length; i++) {
+        var cx0 = offsetX + cells[i][1] * pitch;
+        var cy0 = offsetY + cells[i][0] * pitch;
+        drawRoundRectPath(ghostCtx, cx0 - 1, cy0 + 7, cellSize + 2, cellSize + 2, shadowRad + 1);
+        ghostCtx.fill();
+      }
+      ghostCtx.fillStyle = 'rgba(20, 20, 19, 0.16)';
+      for (var j = 0; j < cells.length; j++) {
+        var cx1 = offsetX + cells[j][1] * pitch;
+        var cy1 = offsetY + cells[j][0] * pitch;
+        drawRoundRectPath(ghostCtx, cx1, cy1 + 4, cellSize, cellSize, shadowRad);
+        ghostCtx.fill();
+      }
+      for (var k = 0; k < cells.length; k++) {
+        var cx = offsetX + cells[k][1] * pitch;
+        var cy = offsetY + cells[k][0] * pitch;
+        if (tileSprite) {
+          ghostCtx.drawImage(tileSprite, cx, cy, cellSize, cellSize);
+        } else {
+          ghostCtx.fillStyle = fallbackHex;
+          ghostCtx.fillRect(cx, cy, cellSize, cellSize);
+        }
       }
     }
 
-    ghost.hidden = false;
-    return { width: width, height: height };
+    if (ghost) {
+      ghost.classList.remove('is-returning');
+      ghost.style.opacity = '';
+      ghost.classList.add('is-visible');
+    }
+
+    return { width: width, height: height, offsetX: offsetX, offsetY: offsetY };
   }
 
   function findSnappedPlacement(piece, ghostLeft, ghostTop, geo, currentSnap) {
@@ -2148,7 +2748,7 @@
       var minX = geo.boardRect.left - geo.cellSize * 0.45;
       var maxX = geo.boardRect.right + geo.cellSize * 0.45;
       var minY = geo.boardRect.top - geo.cellSize * 0.45;
-      var maxY = (root.innerHeight || 844) - 20;
+      var maxY = (viewportH || 844) - 20;
       if (effCenterX < minX) effCenterX = minX;
       else if (effCenterX > maxX) effCenterX = maxX;
       if (effCenterY < minY) effCenterY = minY;
@@ -2199,23 +2799,33 @@
     }
   }
 
-  function applyGhostTransform(x, y, scale, rotDeg) {
-    if (rotDeg && Math.abs(rotDeg) > 0.04) {
+  function applyGhostTransform(ds, x, y, scale, rotDeg) {
+    var tx = x - (ds && ds.ghostOffsetX ? ds.ghostOffsetX : 0);
+    var ty = y - (ds && ds.ghostOffsetY ? ds.ghostOffsetY : 0);
+    var qx = Math.round(tx * 10);
+    var qy = Math.round(ty * 10);
+    var qs = Math.round(scale * 500);
+    var qr = (rotDeg && Math.abs(rotDeg) > 0.04) ? Math.round(rotDeg * 20) : 0;
+    if (ds && ds.lastQx === qx && ds.lastQy === qy && ds.lastQs === qs && ds.lastQr === qr) {
+      return;
+    }
+    if (ds) {
+      ds.lastQx = qx;
+      ds.lastQy = qy;
+      ds.lastQs = qs;
+      ds.lastQr = qr;
+    }
+    if (qr !== 0) {
       dom.dragGhost.style.transform =
-        'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) rotate(' + rotDeg.toFixed(2) + 'deg) scale(' + scale.toFixed(3) + ')';
+        'translate3d(' + (qx / 10).toFixed(1) + 'px, ' + (qy / 10).toFixed(1) + 'px, 0) rotate(' + (qr / 20).toFixed(2) + 'deg) scale(' + (qs / 500).toFixed(3) + ')';
     } else {
       dom.dragGhost.style.transform =
-        'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+        'translate3d(' + (qx / 10).toFixed(1) + 'px, ' + (qy / 10).toFixed(1) + 'px, 0) scale(' + (qs / 500).toFixed(3) + ')';
     }
   }
 
-  function stepDragFrame(now) {
-    if (!dragState || !dragState.isDragging) return;
-    var ds = dragState;
-    ds.rafId = null;
-
-    var dt = ds.lastRenderTime ? Math.max(0.001, Math.min(0.04, (now - ds.lastRenderTime) / 1000)) : (1 / 60);
-    ds.lastRenderTime = now;
+  function stepDragFrame(ds, now, dt) {
+    if (!ds || !ds.isDragging) return false;
 
     var elapsed = now - ds.pickupStartTime;
     var needsMoreFrames = false;
@@ -2260,26 +2870,8 @@
       ds.tiltDeg = 0;
     }
 
-    applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale, ds.tiltDeg);
-    if (needsMoreFrames) {
-      scheduleDragRender(ds);
-    }
-  }
-
-  function scheduleDragRender(ds) {
-    if (!ds || ds.rafId) return;
-    if (typeof root.requestAnimationFrame !== 'function') {
-      applyGhostTransform(ds.targetX, ds.targetY, HELD_GHOST_SCALE, 0);
-      return;
-    }
-    ds.rafId = root.requestAnimationFrame(stepDragFrame);
-  }
-
-  function stopDragLoop(ds) {
-    if (ds && ds.rafId && typeof root.cancelAnimationFrame === 'function') {
-      root.cancelAnimationFrame(ds.rafId);
-      ds.rafId = null;
-    }
+    applyGhostTransform(ds, ds.renderX, ds.renderY, ds.renderScale, ds.tiltDeg);
+    return needsMoreFrames;
   }
 
   function positionDragGhost(clientX, clientY) {
@@ -2297,17 +2889,6 @@
     ds.prevTargetX = coords.left;
     ds.targetX = coords.left;
     ds.targetY = coords.top;
-
-    if (now - ds.pickupStartTime >= PICKUP_GLIDE_MS) {
-      ds.renderX = coords.left;
-      ds.renderY = coords.top;
-      applyGhostTransform(coords.left, coords.top, ds.renderScale || HELD_GHOST_SCALE, ds.tiltDeg);
-      if (Math.abs(ds.targetTilt) > 0.05 || Math.abs(ds.tiltDeg) > 0.05 || ds.snapPop > 0.002) {
-        scheduleDragRender(ds);
-      }
-    } else {
-      scheduleDragRender(ds);
-    }
 
     if (!ds.lastTarget ||
         Math.abs(coords.left - ds.lastSnapX) >= 2.2 ||
@@ -2333,16 +2914,21 @@
   }
 
   function cleanupDragUI(immediate) {
-    stopDragLoop(dragState);
     if (immediate !== false) {
       cancelPendingReturn();
     }
-    if (dragState && dom.traySlots[dragState.slotIndex]) {
-      dom.traySlots[dragState.slotIndex].classList.remove('is-dragging-source');
+    if (dragState) {
+      if (dom.traySlots[dragState.slotIndex]) {
+        dom.traySlots[dragState.slotIndex].classList.remove('is-dragging-source');
+      }
+      dragState.lastQx = NaN;
+      dragState.lastQy = NaN;
+      dragState.lastQs = NaN;
+      dragState.lastQr = NaN;
     }
     if (dom.dragGhost) {
-      dom.dragGhost.hidden = true;
-      dom.dragGhost.style.transform = '';
+      dom.dragGhost.classList.remove('is-visible', 'is-returning');
+      dom.dragGhost.style.transform = 'translate3d(-9999px, -9999px, 0)';
       dom.dragGhost.style.opacity = '';
     }
     clearPreview();
@@ -2350,7 +2936,6 @@
   }
 
   function animateReturnToTray(ds) {
-    stopDragLoop(ds);
     clearPreview();
     Sound.playCancel();
 
@@ -2359,7 +2944,7 @@
     var cachedRect = ds.geo && ds.geo.slotRects && ds.geo.slotRects[slotIdx];
     dragState = null;
 
-    if (!slotEl || !dom.dragGhost || dom.dragGhost.hidden) {
+    if (!slotEl || !dom.dragGhost || !dom.dragGhost.classList.contains('is-visible')) {
       cleanupDragUI(true);
       return;
     }
@@ -2374,17 +2959,17 @@
       ? root.requestAnimationFrame
       : function (fn) { return setTimeout(fn, 0); };
     nextFrame(function () {
-      if (!dom.dragGhost || dom.dragGhost.hidden) return;
-      applyGhostTransform(returnLeft, returnTop, targetScale, 0);
+      if (!dom.dragGhost || !dom.dragGhost.classList.contains('is-visible')) return;
+      ds.lastQx = NaN;
+      applyGhostTransform(ds, returnLeft, returnTop, targetScale, 0);
       dom.dragGhost.style.opacity = '0.82';
     });
 
     returnTimer = setTimeout(function () {
       returnTimer = null;
       if (dom.dragGhost) {
-        dom.dragGhost.classList.remove('is-returning');
-        dom.dragGhost.hidden = true;
-        dom.dragGhost.style.transform = '';
+        dom.dragGhost.classList.remove('is-returning', 'is-visible');
+        dom.dragGhost.style.transform = 'translate3d(-9999px, -9999px, 0)';
         dom.dragGhost.style.opacity = '';
       }
       if (slotEl) {
@@ -2481,6 +3066,9 @@
       pointerType: e.pointerType || 'mouse',
       startX: e.clientX,
       startY: e.clientY,
+      pendingX: e.clientX,
+      pendingY: e.clientY,
+      moveDirty: false,
       downTime: now,
       maxTravelSq: 0,
       touchOffsetY: touchLift,
@@ -2488,11 +3076,12 @@
       geo: geo,
       ghostWidth: size.width,
       ghostHeight: size.height,
+      ghostOffsetX: size.offsetX,
+      ghostOffsetY: size.offsetY,
       startScale: startScale,
       pickupX: initX,
       pickupY: initY,
       pickupStartTime: now,
-      lastRenderTime: now,
       prevMoveTime: now,
       prevTargetX: initX,
       renderX: initX,
@@ -2503,7 +3092,10 @@
       targetTilt: 0,
       targetX: 0,
       targetY: 0,
-      rafId: null,
+      lastQx: NaN,
+      lastQy: NaN,
+      lastQs: NaN,
+      lastQr: NaN,
       lastTarget: null,
       lastSnapX: -9999,
       lastSnapY: -9999,
@@ -2517,10 +3109,10 @@
     dragState.targetX = coords.left;
     dragState.targetY = coords.top;
     dragState.prevTargetX = coords.left;
-    applyGhostTransform(dragState.renderX, dragState.renderY, dragState.renderScale, 0);
+    applyGhostTransform(dragState, dragState.renderX, dragState.renderY, dragState.renderScale, 0);
 
     updateDragSnapPreview(dragState, coords.left, coords.top);
-    scheduleDragRender(dragState);
+    ensureMainLoop();
     Sound.playPickup(slotIndex);
     triggerHaptic(6);
   }
@@ -2546,7 +3138,10 @@
       dragState.maxTravelSq = distSq;
     }
 
-    positionDragGhost(cx, cy);
+    dragState.pendingX = cx;
+    dragState.pendingY = cy;
+    dragState.moveDirty = true;
+    ensureMainLoop();
   }
 
   function handleGlobalPointerUp(e) {
@@ -2727,7 +3322,7 @@
     var geo = getBoardGeometry();
 
     if (justBrokeRecord) {
-      Sound.playNewBest();
+      setTimeout(function () { Sound.playNewBest(); }, 110);
       if (dom.bestPill) {
         restartCssAnim(dom.bestPill, 'is-new-best', 'newBestPill', 580);
       }
@@ -3147,14 +3742,10 @@
     var rx = (geoRev.layerWidth || 380) / 2;
     var ry = (geoRev.layerHeight || 380) * 0.46;
 
-    // Animate blast on cleared cells before emptying them
-    for (var i = 0; i < rev.clearedCells.length; i++) {
-      var cc = rev.clearedCells[i];
-      var el = cellEls[cc.row][cc.col];
-      el.classList.add('is-revive-blast');
-      el.style.setProperty('--clear-delay', (i * 14) + 'ms');
-    }
+    state.board = rev.board;
+    renderBoard(false);
 
+    spawnClearingTilesFx(rev.clearedCells, 'terracotta', { row: 3.5, col: 3.5 }, geoRev);
     spawnCeramicParticles(rev.clearedCells, true);
     spawnShockwave(rx, ry, 145, '#D47353', 3.4);
     spawnFireworks(rx, ry, 4, 3);
@@ -3163,7 +3754,6 @@
     triggerBoardComboImpact(true, true);
     spawnCallout('REVIVE BLAST!', rx, ry, 'perfect', 0);
 
-    state.board = rev.board;
     state.revivesUsed = (state.revivesUsed || 0) + 1;
     state.combo = 0;
     state.movesSinceClear = 0;
@@ -3188,11 +3778,10 @@
     reviveTimer = setTimeout(function () {
       reviveTimer = null;
       isAnimatingClear = false;
-      renderBoard();
       renderTray();
       updateScoreUI(true);
       saveState();
-    }, 420);
+    }, 220);
   }
 
   // ---------- Chapter Scope Modal ----------
@@ -3401,6 +3990,12 @@
     if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
     if (clearTimer) { clearTimeout(clearTimer); clearTimer = null; }
     if (reviveTimer) { clearTimeout(reviveTimer); reviveTimer = null; }
+    if (mainRafId && typeof root.cancelAnimationFrame === 'function') {
+      root.cancelAnimationFrame(mainRafId);
+      mainRafId = null;
+    }
+    scoreTween.active = false;
+    bestTween.active = false;
     for (var tk in animTimers) {
       if (Object.prototype.hasOwnProperty.call(animTimers, tk) && animTimers[tk]) {
         clearTimeout(animTimers[tk]);
@@ -3424,7 +4019,7 @@
       if (dom.traySlots[sIdx]) dom.traySlots[sIdx].classList.remove('is-slot-landed');
     }
     if (dom.boardContainer) {
-      dom.boardContainer.classList.remove('is-gameover-shake', 'is-combo-flash', 'is-impact-bump');
+      dom.boardContainer.classList.remove('is-gameover-shake', 'is-impact-bump');
       dom.boardContainer.removeAttribute('data-combo-tier');
     }
 
@@ -3447,11 +4042,13 @@
     // Resize / orientation change: invalidate cached geometry and resize FX canvas
     if (root && typeof root.addEventListener === 'function') {
       root.addEventListener('resize', function () {
+        refreshViewportFlags();
         invalidateBoardGeometry();
         resizeFxCanvas();
       }, { passive: true });
       root.addEventListener('orientationchange', function () {
         setTimeout(function () {
+          refreshViewportFlags();
           invalidateBoardGeometry();
           resizeFxCanvas();
         }, 120);
@@ -3739,9 +4336,11 @@
 
     if (!Engine) return;
 
+    refreshViewportFlags();
     cacheDOM();
     initBoardDOM();
-    initDragGhostPool();
+    initDragGhostCanvas();
+    initComboPillDOM();
     initTrayDOMPool();
     resizeFxCanvas();
     invalidateBoardGeometry();
@@ -3764,6 +4363,7 @@
       root.requestAnimationFrame(function () {
         getBoardGeometry(true);
         resizeFxCanvas();
+        warmCanvasFonts();
       });
     }
 

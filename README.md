@@ -1,18 +1,18 @@
-# Micro Blast (v7.0)
+# Micro Blast (v8.0)
 
-**Block Blast 8×8 chuẩn giao diện & thông số kỹ thuật gốc, tối ưu tốc độ 120fps cùng hiệu ứng rung vật lý (spring camera shake), gạch vát 3D vỡ hạt, chữ bắn lên arcade & âm thanh dội trầm cực thỏa mãn khi chơi trên điện thoại, kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong hệ màu giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA khởi động tức thì offline 100%), pháo hoa Canvas 2D và âm thanh Web Audio tổng hợp chuẩn iOS Safari.
+**Block Blast 8×8 chuẩn giao diện & thông số kỹ thuật gốc, kiến trúc dựng hình Offscreen Sprite Cache + 1 vòng lặp VSync duy nhất (Unified rAF Loop) cho độ mượt tối đa 60/120fps trên điện thoại mà vẫn giữ nguyên rung vật lý GPU, chữ bắn lên Arcade, pháo hoa & âm thanh dội trầm, kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong hệ màu giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA khởi động tức thì offline 100%).
 
-> **English Summary:** **Micro Blast v7.0** is a zero-build, instant-boot iOS/Mobile & Desktop Block Blast puzzle game adopting the authentic 4-zone Block Blast Arcade template (top Crown Best bar, giant centered Hero Score, 3D beveled mineral stoneware 8×8 board, and borderless 3-piece spawner dock) styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. v7.0 pushes smoothness & tactile juice further with a 0ms-latency procedural GPU spring camera shake, velocity-reactive piece drag tilt, Canvas 2D rounded beveled tile shatter, center-out clear sweep beams, non-overlapping Canvas arcade callout typography, placement micro-sparks, low-end acoustic punch, and pooled zero-closure animations, paired with a **bilingual pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** on Game Over.
+> **English Summary:** **Micro Blast v8.0** eliminates frame drops on mobile Safari/Chrome (Retina DPR + throttled CPU) via an offscreen sprite-cached Canvas pipeline, Canvas-rendered drag ghost & placement preview (`0` DOM class churn while dragging), single-VSync unified `requestAnimationFrame` loop, pure-translation GPU shake, pre-warmed shared-bus Web Audio (`0` per-note `BiquadFilter` allocation), and layout-isolated HUD counters — while preserving the authentic 4-zone Block Blast template and **65 bilingual pure-theory Microeconomics questions (Chapters 1–14)** on Game Over.
 
 ---
 
-## Tính năng & Tối ưu hóa v7.0 / Features & Juice Upgrades
+## Tính năng & Tối ưu hóa v8.0 / Features & Zero-Stutter Architecture
 
-- **Cảm giác chạm & hiệu ứng "cực thỏa mãn" (`v7.0` Tactile Juice Engine)**:
-  - **Hiệu ứng rung vật lý GPU (Procedural Spring Shake)**: Rung nảy ngay tức thì `0ms` từ lực chạm nhẹ khi thả khối (`place`), giật gọn theo hướng nổ khi ăn 1 hàng (`clear1`), dội mạnh ở multi-line/combo (`clear2`) tới rung sâu + chớp sáng ấm toàn bảng khi All-Clear / Combo ×4+ / Revive (`mega`). Tôn trọng `prefers-reduced-motion`.
-  - **Chữ bắn lên chuẩn Arcade trên Canvas 2D**: `+Điểm`, `GREAT!`, `AMAZING!`, `EXCELLENT!`, `UNBELIEVABLE!`, `COMBO ×N ★`, `ALL CLEAR! +300` và `KỶ LỤC MỚI!` nảy theo vật lý đàn hồi có viền nét, bóng đổ 3D, lóe sao quanh chữ, tự căn lề chống cắt cạnh màn hình hẹp và tự tách tầng để không đè chữ khi nổ liên tiếp.
-  - **Animation 120fps toàn phần**: Nghiêng nhẹ khối theo vận tốc ngón tay khi kéo nhanh, bung nhẹ khi nhấc khối & bật gọn khi trả về khay, tia quét nổ tỏa 2 chiều từ đúng tâm khối đặt, mảnh gạch 3D bo góc vát cạnh vỡ kèm tàn lửa ngay cả ở nước đi thường.
-  - **Âm thanh dội trầm (`Sound v7`)**: Thêm xung bass trầm khi thả khối & phá hàng giúp loa iPhone cảm nhận rõ độ "nặng tay", kết hợp thang âm ngũ cung vút cao tới Combo ×10 và hợp âm Kỷ lục mới.
+- **Kiến trúc Sprite Cache & Canvas-First (`v8.0` Zero-Stutter Pipeline)**:
+  - **Pre-rendered Offscreen Sprites**: Gạch 3D bo góc 4 cạnh, ô preview đặt khối, ô nhấp nháy báo ăn hàng, mảnh vỡ gốm, ngôi sao và chữ bắn lên Arcade (`GREAT!`, `COMBO ×N ★`, `+Điểm`, `ALL CLEAR! +300`) được vẽ sẵn một lần vào cache ảnh offscreen (`drawImage` trực tiếp mỗi khung hình — không còn `strokeText`, `measureText`, hay dựng lại path mỗi frame).
+  - **Kéo khối & Preview bằng Canvas (`0` RecalcStyle lúc lướt ngón tay)**: `#drag-ghost-canvas` dùng hộp cố định GPU `opacity`/`visibility` không đụng layout; preview vị trí đặt & hàng sắp nổ vẽ trực tiếp trên `#fx-canvas` giúp loại bỏ hàng trăm lần tính lại style khi rê khối.
+  - **1 vòng lặp VSync duy nhất (`mainLoop`)**: Đồng bộ tọa độ kéo khối, rung bảng thuần dịch chuyển `translate3d`, đếm điểm HUD cô lập (`contain: layout style`, animation `transform` thuần) và pháo hoa trong đúng 1 nhịp `requestAnimationFrame`, kết hợp dời `localStorage` sang lúc rảnh (`450ms`).
+  - **Âm thanh Shared-Bus Web Audio (`Sound v8`)**: Khởi tạo sẵn `AudioContext` khi rảnh để bỏ khựng chạm đầu tiên, thay bộ lọc từng nốt bằng 2 bus lọc dùng chung (`warmBus` / `brightBus`) và giới hạn đa âm thông minh (`14` voice max).
 - **Giao diện chuẩn Block Blast gốc (4-Zone Arcade Template)**:
   - Thanh HUD tối giản với **Vương miện Kỷ lục (`👑 Best`)** góc trên trái và cụm điều khiển gọn gàng góc trên phải.
   - **Điểm số Hero cỡ lớn** căn giữa ngay phía trên bàn cờ kèm dải Combo/Vi mô cố định chiều cao chống giật khung hình; gạch **3D vát cạnh 4 chiều** đổ khối sắc nét và đổi màu toàn bộ hàng/cột sắp ăn theo đúng màu mảnh đang kéo.
