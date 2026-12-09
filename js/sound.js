@@ -235,32 +235,33 @@
     return muted;
   }
 
-  // Crisp tactile wooden pop when picking up a tray piece
-  function playPickup() {
+  // Crisp tactile wooden pop when picking up a tray piece (subtle pitch lift per slot)
+  function playPickup(slotIndex) {
     unlock();
     var ctx = getContext();
     if (!ctx) return;
+    var pitchScale = slotIndex >= 0 ? (1 + Math.min(2, slotIndex) * 0.045) : 1;
     var now = ctx.currentTime + 0.002;
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.062,
+      duration: 0.064,
       attack: 0.002,
-      gain: 0.26,
+      gain: 0.27,
       type: 'triangle',
-      freqStart: 500,
-      freqEnd: 780,
-      filterFreq: 2600
+      freqStart: 500 * pitchScale,
+      freqEnd: 790 * pitchScale,
+      filterFreq: 2800
     });
     playTone({
       ctx: ctx,
       startTime: now,
       duration: 0.032,
       attack: 0.002,
-      gain: 0.11,
+      gain: 0.12,
       type: 'sine',
-      freqStart: 1280,
-      freqEnd: 1520,
+      freqStart: 1280 * pitchScale,
+      freqEnd: 1560 * pitchScale,
       filterFreq: false
     });
   }
@@ -268,7 +269,7 @@
   // Subtle ceramic cell-lock tick while gliding across valid cells (lightweight, filter-free)
   function playSnap() {
     var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (nowMs - lastSnapAt < 52) return;
+    if (nowMs - lastSnapAt < 50) return;
     lastSnapAt = nowMs;
 
     var ctx = getContext();
@@ -277,12 +278,12 @@
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.02,
+      duration: 0.019,
       attack: 0.002,
-      gain: 0.088,
+      gain: 0.092,
       type: 'sine',
-      freqStart: 940,
-      freqEnd: 720,
+      freqStart: 960,
+      freqEnd: 740,
       filterFreq: false
     });
   }
@@ -290,7 +291,7 @@
   // Soft warm glass ping when preview detects imminent line clear (throttled)
   function playClearPreview() {
     var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (nowMs - lastPreviewAt < 120) return;
+    if (nowMs - lastPreviewAt < 115) return;
     lastPreviewAt = nowMs;
 
     var ctx = getContext();
@@ -300,49 +301,62 @@
       ctx: ctx,
       startTime: now,
       duration: 0.11,
-      attack: 0.004,
-      gain: 0.095,
+      attack: 0.003,
+      gain: 0.105,
       type: 'sine',
       freqStart: 1174.66,
-      freqEnd: 1318.51,
+      freqEnd: 1396.91,
       filterFreq: false
     });
   }
 
-  // Punchy 2-layer ceramic/marimba thock proportional to piece cellCount (1..9)
+  // Punchy 3-layer tactile thud + ceramic/woodblock snap proportional to piece cellCount (1..9)
   function playPlace(cellCount) {
     var ctx = getContext();
     if (!ctx) return;
     var count = Math.max(1, Math.min(9, Number(cellCount) || 3));
     var now = ctx.currentTime + 0.002;
 
-    var bodyStart = 310 - count * 12;
-    var bodyEnd = 145 - count * 5;
+    // Resonant low-end tactile seat thud (perceptible haptic punch on phone speakers)
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.068,
+      attack: 0.002,
+      gain: 0.24 + count * 0.006,
+      type: 'sine',
+      freqStart: 134 - count * 3,
+      freqEnd: 62,
+      filterFreq: false
+    });
+
+    var bodyStart = 320 - count * 12;
+    var bodyEnd = 148 - count * 5;
     var bodyGain = 0.28 + count * 0.008;
 
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.095 + count * 0.005,
+      duration: 0.092 + count * 0.004,
       attack: 0.002,
       gain: bodyGain,
       type: 'triangle',
       freqStart: bodyStart,
       freqEnd: bodyEnd,
-      filterFreq: 1850
+      filterFreq: 1950
     });
 
     // Crisp woodblock transient audible on iPhone speakers
     playTone({
       ctx: ctx,
       startTime: now,
-      duration: 0.048,
+      duration: 0.044,
       attack: 0.002,
-      gain: 0.18,
+      gain: 0.19,
       type: 'sine',
-      freqStart: 960 - count * 22,
-      freqEnd: 620 - count * 14,
-      filterFreq: 3200
+      freqStart: 980 - count * 20,
+      freqEnd: 640 - count * 12,
+      filterFreq: 3300
     });
   }
 
@@ -373,14 +387,14 @@
     for (var i = 0; i < notes.length; i++) {
       playTone({
         ctx: ctx,
-        startTime: now + i * 0.042,
-        duration: 0.08,
+        startTime: now + i * 0.046,
+        duration: 0.084,
         attack: 0.003,
-        gain: 0.14,
+        gain: 0.145,
         type: 'triangle',
         freqStart: notes[i],
-        freqEnd: notes[i] * 1.03,
-        filterFreq: 2800
+        freqEnd: notes[i] * 1.035,
+        filterFreq: 2900
       });
     }
   }
@@ -404,45 +418,61 @@
     });
   }
 
-  // Joyful ascending pentatonic marimba + bell harmonic scaling with lineCount & combo
+  // Joyful impact sub-boom + ascending pentatonic marimba/bell ladder scaling with lineCount & combo
   function playClear(lineCount, combo) {
     var ctx = getContext();
     if (!ctx) return;
     var lines = Math.max(1, Math.min(6, Number(lineCount) || 1));
-    var comboLevel = Math.max(1, Math.min(8, Number(combo) || 1));
+    var comboLevel = Math.max(1, Math.min(10, Number(combo) || 1));
 
-    var scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98];
-    var baseIdx = Math.min(comboLevel - 1, 4);
+    var scale = [
+      523.25, 587.33, 659.25, 783.99, 880.0, 1046.5,
+      1174.66, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32, 2637.02
+    ];
+    var baseIdx = Math.min(comboLevel - 1, 7);
     var noteCount = Math.min(5, lines + 1);
-    var now = ctx.currentTime + 0.004;
+    var now = ctx.currentTime + 0.003;
+
+    // Immediate low-end shatter boom synced to screen shake
+    playTone({
+      ctx: ctx,
+      startTime: now,
+      duration: 0.115 + Math.min(0.06, (lines - 1) * 0.015),
+      attack: 0.002,
+      gain: 0.25 + Math.min(0.11, (lines - 1) * 0.028),
+      type: 'sine',
+      freqStart: 178 + lines * 8,
+      freqEnd: 56,
+      filterFreq: false
+    });
 
     for (var i = 0; i < noteCount; i++) {
       var idx = Math.min(scale.length - 1, baseIdx + i);
       var freq = scale[idx];
-      var t = now + i * 0.05;
+      var t = now + i * 0.044;
 
       playTone({
         ctx: ctx,
         startTime: t,
         duration: 0.34,
-        attack: 0.005,
-        gain: 0.28 + Math.min(0.06, (lines - 1) * 0.02),
+        attack: 0.004,
+        gain: 0.27 + Math.min(0.06, (lines - 1) * 0.02),
         type: 'sine',
         freqStart: freq,
         freqEnd: freq,
-        filterFreq: 3600
+        filterFreq: 3800
       });
 
       playTone({
         ctx: ctx,
         startTime: t,
-        duration: 0.16,
+        duration: 0.17,
         attack: 0.003,
-        gain: 0.11,
+        gain: (lines >= 2 || comboLevel >= 2) ? 0.13 : 0.1,
         type: 'triangle',
         freqStart: freq * 2,
         freqEnd: freq * 2,
-        filterFreq: 3400
+        filterFreq: 3600
       });
     }
   }
@@ -455,7 +485,7 @@
     var now = ctx.currentTime + 0.005;
 
     for (var i = 0; i < notes.length; i++) {
-      var t = now + i * 0.06;
+      var t = now + i * 0.056;
       playTone({
         ctx: ctx,
         startTime: t,
@@ -465,18 +495,18 @@
         type: 'sine',
         freqStart: notes[i],
         freqEnd: notes[i],
-        filterFreq: 3600
+        filterFreq: 3800
       });
       playTone({
         ctx: ctx,
         startTime: t,
         duration: 0.28,
         attack: 0.005,
-        gain: 0.09,
+        gain: 0.095,
         type: 'triangle',
         freqStart: notes[i] * 1.5,
         freqEnd: notes[i] * 1.5,
-        filterFreq: 3200
+        filterFreq: 3400
       });
     }
   }
@@ -658,6 +688,28 @@
     }
   }
 
+  // Sparkling golden triad celebration when setting a new Best Score
+  function playNewBest() {
+    var ctx = getContext();
+    if (!ctx) return;
+    var notes = [783.99, 987.77, 1174.66, 1567.98];
+    var now = ctx.currentTime + 0.004;
+    for (var i = 0; i < notes.length; i++) {
+      var t = now + i * 0.048;
+      playTone({
+        ctx: ctx,
+        startTime: t,
+        duration: i === notes.length - 1 ? 0.56 : 0.24,
+        attack: 0.004,
+        gain: 0.2,
+        type: 'sine',
+        freqStart: notes[i],
+        freqEnd: notes[i] * 1.008,
+        filterFreq: 4200
+      });
+    }
+  }
+
   global.MicroBlast.Sound = {
     unlock: unlock,
     isMuted: isMuted,
@@ -672,6 +724,7 @@
     playClick: playClick,
     playClear: playClear,
     playAllClear: playAllClear,
+    playNewBest: playNewBest,
     playGameOver: playGameOver,
     playQuizCorrect: playQuizCorrect,
     playQuizWrong: playQuizWrong,

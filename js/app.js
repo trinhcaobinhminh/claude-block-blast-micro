@@ -7,7 +7,22 @@
   var TOUCH_GAIN_X = 1.18;
   var TOUCH_GAIN_Y = 1.32;
   var FORGIVING_SNAP_RADIUS = 1.18;
-  var PICKUP_GLIDE_MS = 60;
+  var PICKUP_GLIDE_MS = 62;
+  var HELD_GHOST_SCALE = 1.032;
+  var PICKUP_OVERSHOOT_SCALE = 1.072;
+
+  var reducedMotionQuery = (typeof root !== 'undefined' && typeof root.matchMedia === 'function')
+    ? root.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  var prefersReducedMotion = reducedMotionQuery ? reducedMotionQuery.matches : false;
+  if (reducedMotionQuery) {
+    var onMotionPrefChange = function (ev) { prefersReducedMotion = !!ev.matches; };
+    if (typeof reducedMotionQuery.addEventListener === 'function') {
+      reducedMotionQuery.addEventListener('change', onMotionPrefChange);
+    } else if (typeof reducedMotionQuery.addListener === 'function') {
+      reducedMotionQuery.addListener(onMotionPrefChange);
+    }
+  }
 
   var TILE_HEX = {
     terracotta: '#D47353',
@@ -73,6 +88,7 @@
     playClick: function () {},
     playClear: function () {},
     playAllClear: function () {},
+    playNewBest: function () {},
     playGameOver: function () {},
     playQuizCorrect: function () {},
     playQuizWrong: function () {},
@@ -96,6 +112,8 @@
   var previewCells = [];
   var willClearCells = [];
   var activePreviewColor = '';
+  var justPlacedNodes = [];
+  var justPlacedTimer = null;
 
   var state = null;
   var selectedSlot = null;
@@ -121,6 +139,27 @@
     rings: [],
     beams: [],
     rockets: [],
+    callouts: [],
+    flashAlpha: 0,
+    flashColor: '#FFF6E2',
+    shake: {
+      active: false,
+      age: 0,
+      duration: 0,
+      amp: 0,
+      rotAmp: 0,
+      scaleKick: 0,
+      kickX: 0,
+      kickY: 0,
+      freq: 34,
+      decay: 10,
+      phaseX: 0.4,
+      phaseY: 1.9,
+      lastTx: 0,
+      lastTy: 0,
+      lastRot: 0,
+      lastScale: 1
+    },
     rafId: null,
     lastTime: 0,
     width: 0,
@@ -382,6 +421,7 @@
 
     dom.scoreValue = document.getElementById('score-value');
     dom.bestValue = document.getElementById('best-value');
+    dom.bestPill = document.querySelector('.bb-best-pill');
     dom.comboPill = document.getElementById('combo-pill');
     dom.quizAccuracyBtn = document.getElementById('quiz-accuracy-btn');
 
@@ -532,12 +572,18 @@
   }
 
   function updateScoreUI(immediate) {
-    var scoreChanged = !immediate && state.score > scoreTween.target;
+    var scoreDelta = !immediate ? (state.score - scoreTween.target) : 0;
     tweenNumber(scoreTween, dom.scoreValue, state.score, immediate);
     tweenNumber(bestTween, dom.bestValue, state.bestScore, immediate);
 
-    if (scoreChanged && dom.scoreValue) {
-      restartCssAnim(dom.scoreValue, 'is-score-pop', 'scorePop', 240);
+    if (scoreDelta > 0 && dom.scoreValue) {
+      if (scoreDelta >= 20) {
+        dom.scoreValue.classList.remove('is-score-pop');
+        restartCssAnim(dom.scoreValue, 'is-score-big', 'scorePop', 350);
+      } else {
+        dom.scoreValue.classList.remove('is-score-big');
+        restartCssAnim(dom.scoreValue, 'is-score-pop', 'scorePop', 220);
+      }
     }
 
     if (dom.comboPill) {
@@ -845,6 +891,14 @@
     if (cachedGeo && !forceRefresh) {
       return cachedGeo;
     }
+    var savedTransform = '';
+    var hadShakeTransform = false;
+    if (dom.boardContainer && dom.boardContainer.style.transform) {
+      savedTransform = dom.boardContainer.style.transform;
+      dom.boardContainer.style.transform = '';
+      hadShakeTransform = true;
+    }
+
     var boardRect = dom.gameBoard.getBoundingClientRect();
     var firstRect = cellEls[0][0].getBoundingClientRect();
     var secondRect = cellEls[0][1].getBoundingClientRect();
@@ -855,11 +909,20 @@
       dom.traySlots[1] ? dom.traySlots[1].getBoundingClientRect() : null,
       dom.traySlots[2] ? dom.traySlots[2].getBoundingClientRect() : null
     ];
+
+    if (hadShakeTransform && dom.boardContainer) {
+      dom.boardContainer.style.transform = savedTransform;
+    }
+
     var cellSize = firstRect.width;
     var pitch = secondRect.left - firstRect.left;
     var gap = Math.max(0, pitch - cellSize);
     cachedGeo = {
       boardRect: boardRect,
+      boardOffsetLeft: boardRect.left - layerRect.left,
+      boardOffsetTop: boardRect.top - layerRect.top,
+      boardWidth: boardRect.width,
+      boardHeight: boardRect.height,
       layerLeft: layerRect.left,
       layerTop: layerRect.top,
       layerWidth: layerRect.width,
@@ -909,6 +972,18 @@
     fxState.rafId = root.requestAnimationFrame(stepFxFrame);
   }
 
+  function resetBoardShakeDOM() {
+    var sk = fxState.shake;
+    sk.active = false;
+    sk.lastTx = 0;
+    sk.lastTy = 0;
+    sk.lastRot = 0;
+    sk.lastScale = 1;
+    if (dom.boardContainer && dom.boardContainer.style.transform) {
+      dom.boardContainer.style.transform = '';
+    }
+  }
+
   function clearFxCanvas() {
     if (fxState.rafId && typeof root.cancelAnimationFrame === 'function') {
       root.cancelAnimationFrame(fxState.rafId);
@@ -919,6 +994,9 @@
     fxState.beams.length = 0;
     fxState.rockets.length = 0;
     fxState.clearingTiles.length = 0;
+    fxState.callouts.length = 0;
+    fxState.flashAlpha = 0;
+    resetBoardShakeDOM();
     if (fxCtx && dom.fxCanvas) {
       fxCtx.setTransform(1, 0, 0, 1, 0, 0);
       fxCtx.clearRect(0, 0, dom.fxCanvas.width, dom.fxCanvas.height);
@@ -930,7 +1008,7 @@
   }
 
   function getMaxParticleBudget() {
-    return isCompactDevice() ? 84 : 120;
+    return isCompactDevice() ? 92 : 136;
   }
 
   function drawFourPointStarPath(ctx, r) {
@@ -948,23 +1026,160 @@
     ctx.fill();
   }
 
+  function drawRoundRectPath(ctx, x, y, w, h, r) {
+    var rad = Math.min(r, w * 0.5, h * 0.5);
+    if (rad <= 0.5) {
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.closePath();
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  function drawBeveledRoundedTile(ctx, x, y, size, colorHex, topHex, botHex, rad, flashAmount) {
+    // Bottom rim silhouette
+    drawRoundRectPath(ctx, x, y, size, size, rad);
+    ctx.fillStyle = botHex;
+    ctx.fill();
+
+    // Top-lit chamfer body
+    var rim = Math.max(2, size * 0.085);
+    if (size > rim * 2.2) {
+      drawRoundRectPath(ctx, x, y, size, size - rim, rad);
+      ctx.fillStyle = topHex;
+      ctx.fill();
+
+      drawRoundRectPath(ctx, x + rim * 0.55, y + rim * 0.72, size - rim * 1.1, size - rim * 1.75, Math.max(1.5, rad - 1));
+      ctx.fillStyle = colorHex;
+      ctx.fill();
+    } else {
+      drawRoundRectPath(ctx, x, y, size, size, rad);
+      ctx.fillStyle = colorHex;
+      ctx.fill();
+    }
+
+    if (flashAmount > 0.02) {
+      var prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * Math.min(0.85, flashAmount);
+      drawRoundRectPath(ctx, x, y, size, size, rad);
+      ctx.fillStyle = '#FFF6E4';
+      ctx.fill();
+      ctx.globalAlpha = prevAlpha;
+    }
+  }
+
+  function triggerBoardShake(preset, dirX, dirY) {
+    if (prefersReducedMotion || !dom.boardContainer) return;
+    var sk = fxState.shake;
+    var dx = typeof dirX === 'number' ? dirX : 0;
+    var dy = typeof dirY === 'number' ? dirY : 0;
+
+    if (preset === 'place') {
+      // If a heavy clear shake is still going, don't overwrite it with a soft place thud
+      if (sk.active && sk.amp > 2 && sk.age < sk.duration * 0.7) return;
+      sk.active = true;
+      sk.age = 0;
+      sk.duration = 0.135;
+      sk.amp = 0.7;
+      sk.rotAmp = 0;
+      sk.scaleKick = -0.009;
+      sk.kickX = dx * 0.8;
+      sk.kickY = 2.4;
+      sk.freq = 26;
+      sk.decay = 18;
+    } else if (preset === 'clear1') {
+      sk.active = true;
+      sk.age = 0;
+      sk.duration = 0.21;
+      sk.amp = 3.8;
+      sk.rotAmp = 0.35;
+      sk.scaleKick = 0.009;
+      sk.kickX = dx * 2.2;
+      sk.kickY = (dy !== 0 ? dy * 2.0 : 2.2);
+      sk.freq = 36;
+      sk.decay = 13;
+    } else if (preset === 'clear2') {
+      sk.active = true;
+      sk.age = 0;
+      sk.duration = 0.28;
+      sk.amp = 6.6;
+      sk.rotAmp = 0.68;
+      sk.scaleKick = 0.015;
+      sk.kickX = dx * 2.8;
+      sk.kickY = (dy !== 0 ? dy * 2.4 : 3.4);
+      sk.freq = 38;
+      sk.decay = 10.5;
+    } else if (preset === 'mega') {
+      sk.active = true;
+      sk.age = 0;
+      sk.duration = 0.36;
+      sk.amp = 10.4;
+      sk.rotAmp = 1.05;
+      sk.scaleKick = 0.022;
+      sk.kickX = dx * 3.0;
+      sk.kickY = 4.5;
+      sk.freq = 40;
+      sk.decay = 8.4;
+    } else if (preset === 'gameover') {
+      sk.active = true;
+      sk.age = 0;
+      sk.duration = 0.38;
+      sk.amp = 7.4;
+      sk.rotAmp = 0.32;
+      sk.scaleKick = -0.008;
+      sk.kickX = 4.0;
+      sk.kickY = 0;
+      sk.freq = 42;
+      sk.decay = 9.0;
+    } else {
+      return;
+    }
+
+    sk.phaseX = 0.35 + Math.random() * 0.9;
+    sk.phaseY = 1.75 + Math.random() * 0.9;
+
+    // Zero-latency frame 0 kick + kick off unified rAF loop
+    var s0 = 1 + sk.scaleKick;
+    dom.boardContainer.style.transform =
+      'translate3d(' + sk.kickX.toFixed(2) + 'px, ' + sk.kickY.toFixed(2) + 'px, 0) scale(' + s0.toFixed(4) + ')';
+    ensureFxLoop();
+  }
+
+  function triggerBoardFlash(alpha, colorHex) {
+    if (prefersReducedMotion || !fxCtx) return;
+    fxState.flashAlpha = Math.max(fxState.flashAlpha, Math.min(0.32, alpha || 0.16));
+    if (colorHex) fxState.flashColor = colorHex;
+    ensureFxLoop();
+  }
+
   function explodeFireworkShell(x, y, baseColor) {
     if (!fxCtx) return;
     var maxBudget = getMaxParticleBudget();
     var room = Math.max(0, maxBudget - fxState.particles.length);
-    var count = Math.min(room, isCompactDevice() ? 20 : 26);
+    var count = Math.min(room, isCompactDevice() ? 22 : 28);
     var accent = baseColor || FIREWORK_PALETTE[Math.floor(Math.random() * FIREWORK_PALETTE.length)];
     var gold = '#F4C86A';
     var cream = '#FFF4DC';
 
-    spawnShockwave(x, y, 68 + Math.random() * 24, accent, 2.4);
+    spawnShockwave(x, y, 72 + Math.random() * 26, accent, 2.5);
 
     for (var i = 0; i < count; i++) {
       var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.16;
       var ringLayer = i % 3 === 0 ? 0.58 : 1.0;
-      var speed = (130 + Math.random() * 145) * ringLayer;
+      var speed = (135 + Math.random() * 150) * ringLayer;
       var vx = Math.cos(angle) * speed;
-      var vy = Math.sin(angle) * speed - 18;
+      var vy = Math.sin(angle) * speed - 20;
       var col = (i % 4 === 0) ? gold : ((i % 5 === 0) ? cream : accent);
       fxState.particles.push({
         kind: i % 4 === 0 ? 'star' : 'spark',
@@ -976,7 +1191,7 @@
         vy: vy,
         gravity: 230,
         drag: 0.945,
-        size: i % 4 === 0 ? (3.6 + Math.random() * 2.2) : (2.1 + Math.random() * 1.8),
+        size: i % 4 === 0 ? (3.8 + Math.random() * 2.2) : (2.2 + Math.random() * 1.9),
         color: col,
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 8,
@@ -985,6 +1200,99 @@
       });
     }
     ensureFxLoop();
+  }
+
+  function drawFxCallouts(dt, dpr, baseTx, baseTy) {
+    var arr = fxState.callouts;
+    if (arr.length === 0) return;
+
+    var i, c;
+    for (i = arr.length - 1; i >= 0; i--) {
+      c = arr[i];
+      if (c.delay > 0) {
+        c.delay -= dt;
+        continue;
+      }
+      c.age += dt;
+      var t = c.age / c.life;
+      if (t >= 1) {
+        arr[i] = arr[arr.length - 1];
+        arr.pop();
+        continue;
+      }
+
+      // Ballistic upward pop -> smooth hover -> gentle exit drift
+      var scale;
+      var alpha;
+      var dy;
+      if (t < 0.18) {
+        var enter = t / 0.18;
+        var overs = 1 - Math.pow(1 - enter, 3);
+        scale = 0.42 + (c.peakScale - 0.42) * overs;
+        alpha = Math.min(1, enter * 2.4);
+      } else if (t < 0.34) {
+        var settle = (t - 0.18) / 0.16;
+        scale = c.peakScale - (c.peakScale - 1.0) * (1 - Math.pow(1 - settle, 2));
+        alpha = 1;
+      } else if (t < 0.78) {
+        scale = 1.0 + 0.018 * Math.sin((t - 0.34) * 14);
+        alpha = 1;
+      } else {
+        var exit = (t - 0.78) / 0.22;
+        scale = 1.0 - 0.12 * exit;
+        alpha = Math.max(0, 1 - Math.pow(exit, 1.3));
+      }
+
+      // Vertical ease-out burst upward
+      var riseEase = 1 - Math.pow(1 - t, 2.6);
+      dy = c.y - c.risePx * riseEase;
+      var curTilt = c.tiltRad * Math.max(0, 1 - t * 2.4);
+      var slant = c.slant || 0;
+
+      // Apply matrix: translate + tilt + scale + optional geometric slant
+      var cos = Math.cos(curTilt) * scale;
+      var sin = Math.sin(curTilt) * scale;
+      fxCtx.setTransform(
+        dpr * cos,
+        dpr * sin,
+        dpr * (cos * slant - sin),
+        dpr * (sin * slant + cos),
+        baseTx + c.x * dpr,
+        baseTy + dy * dpr
+      );
+      fxCtx.globalAlpha = alpha;
+      fxCtx.textAlign = 'center';
+      fxCtx.textBaseline = 'middle';
+      fxCtx.lineJoin = 'round';
+      fxCtx.miterLimit = 2;
+      fxCtx.font = c.font;
+
+      // Extruded drop shadow silhouette for 3D Block Blast pop punch
+      if (c.shadowOffset > 0) {
+        fxCtx.fillStyle = 'rgba(20, 15, 12, 0.44)';
+        fxCtx.fillText(c.text, 0, c.shadowOffset);
+      }
+
+      // Crisp thick charcoal contour outline
+      fxCtx.lineWidth = c.strokeW;
+      fxCtx.strokeStyle = c.strokeColor;
+      fxCtx.strokeText(c.text, 0, 0);
+
+      // Vibrant gradient or crisp ivory/gold fill
+      if (c.gradTop && c.gradBot) {
+        var grad = fxCtx.createLinearGradient(0, -c.fontSize * 0.55, 0, c.fontSize * 0.55);
+        grad.addColorStop(0, c.gradTop);
+        grad.addColorStop(0.55, c.gradMid || c.gradTop);
+        grad.addColorStop(1, c.gradBot);
+        fxCtx.fillStyle = grad;
+      } else {
+        fxCtx.fillStyle = c.fillColor;
+      }
+      fxCtx.fillText(c.text, 0, 0);
+    }
+
+    fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+    fxCtx.globalAlpha = 1;
   }
 
   function stepFxFrame(now) {
@@ -996,12 +1304,33 @@
     else if (dt > 0.04) dt = 0.04;
     fxState.lastTime = now;
 
+    // Procedural GPU Spring Camera Shake on boardContainer (zero double-rAF lag)
+    var sk = fxState.shake;
+    if (sk.active && dom.boardContainer) {
+      sk.age += dt;
+      if (sk.age >= sk.duration) {
+        resetBoardShakeDOM();
+      } else {
+        var t = sk.age;
+        var env = Math.exp(-sk.decay * t);
+        var fadeTail = Math.max(0, 1 - Math.pow(t / sk.duration, 3));
+        var w = sk.freq * env + sk.freq * 0.55;
+        var sx = (sk.kickX * Math.exp(-16 * t) + sk.amp * Math.sin(t * w + sk.phaseX) * env) * fadeTail;
+        var sy = (sk.kickY * Math.exp(-15 * t) + sk.amp * 0.72 * Math.cos(t * w * 1.12 + sk.phaseY) * env) * fadeTail;
+        var sRot = sk.rotAmp * Math.sin(t * w * 0.85) * env * fadeTail;
+        var sScale = 1 + sk.scaleKick * Math.exp(-14 * t) * Math.cos(t * 24) * fadeTail;
+        dom.boardContainer.style.transform =
+          'translate3d(' + sx.toFixed(2) + 'px, ' + sy.toFixed(2) + 'px, 0) rotate(' + sRot.toFixed(2) + 'deg) scale(' + sScale.toFixed(4) + ')';
+      }
+    }
+
     var dpr = fxState.dpr || 1;
     var padX = fxState.padX;
     var padY = fxState.padY;
     var baseTx = dpr * padX;
     var baseTy = dpr * padY;
     var transformed = false;
+    var cornerRad = isCompactDevice() ? 5.5 : 7.0;
 
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fxCtx.clearRect(0, 0, fxState.width, fxState.height);
@@ -1009,20 +1338,30 @@
 
     var i, arr;
 
-    // 0. Canvas 2D staggered beveled tile clear pops (0ms DOM lockout!)
+    // Brief warm screen flash bloom across board frame on multi/combo/all-clear
+    if (fxState.flashAlpha > 0.004 && cachedGeo) {
+      fxCtx.globalAlpha = fxState.flashAlpha;
+      fxCtx.fillStyle = fxState.flashColor || '#FFF6E2';
+      drawRoundRectPath(
+        fxCtx,
+        cachedGeo.boardOffsetLeft,
+        cachedGeo.boardOffsetTop,
+        cachedGeo.boardWidth,
+        cachedGeo.boardHeight,
+        10
+      );
+      fxCtx.fill();
+      fxState.flashAlpha = Math.max(0, fxState.flashAlpha - dt * 2.1);
+    }
+
+    // 0. Canvas 2D rounded beveled 3D clearing tiles (0ms DOM lockout!)
     arr = fxState.clearingTiles;
     for (i = arr.length - 1; i >= 0; i--) {
       var ct = arr[i];
       if (ct.delay > 0) {
         ct.delay -= dt;
-        // Hold static beveled tile until outward ripple hits it
         fxCtx.globalAlpha = 1;
-        fxCtx.fillStyle = ct.colorHex;
-        fxCtx.fillRect(ct.x, ct.y, ct.size, ct.size);
-        fxCtx.fillStyle = ct.topHex;
-        fxCtx.fillRect(ct.x, ct.y, ct.size, 2.5);
-        fxCtx.fillStyle = ct.botHex;
-        fxCtx.fillRect(ct.x, ct.y + ct.size - 3, ct.size, 3);
+        drawBeveledRoundedTile(fxCtx, ct.x, ct.y, ct.size, ct.colorHex, ct.topHex, ct.botHex, cornerRad, 0);
         continue;
       }
       ct.age += dt;
@@ -1032,29 +1371,72 @@
         arr.pop();
         continue;
       }
-      var scale = ctt < 0.28
-        ? (1.0 + 0.14 * (ctt / 0.28))
-        : (1.14 * (1 - Math.pow((ctt - 0.28) / 0.72, 1.35)));
-      if (scale < 0.08) scale = 0.08;
-      var cAlpha = ctt < 0.3 ? 1.0 : Math.max(0, 1 - (ctt - 0.3) / 0.7);
-      var drawSize = ct.size * scale;
-      var dx = ct.cx - drawSize * 0.5;
-      var dy = ct.cy - drawSize * 0.5;
 
+      var scale = ctt < 0.24
+        ? (1.0 + 0.16 * (ctt / 0.24))
+        : (1.16 * (1 - Math.pow((ctt - 0.24) / 0.76, 1.35)));
+      if (scale < 0.08) scale = 0.08;
+      var cAlpha = ctt < 0.28 ? 1.0 : Math.max(0, 1 - (ctt - 0.28) / 0.72);
+      var flashAmt = ctt < 0.28 ? (1 - ctt / 0.28) * 0.68 : 0;
+
+      if (ctt > 0.2) {
+        ct.cx += ct.vx * dt;
+        ct.cy += ct.vy * dt;
+        ct.rot += ct.vrot * dt;
+      }
+
+      var drawSize = ct.size * scale;
+      var half = drawSize * 0.5;
       fxCtx.globalAlpha = cAlpha;
-      fxCtx.fillStyle = ct.colorHex;
-      fxCtx.fillRect(dx, dy, drawSize, drawSize);
-      if (ctt < 0.36) {
-        fxCtx.globalAlpha = cAlpha * (1 - ctt / 0.36) * 0.45;
-        fxCtx.fillStyle = '#FFF6E4';
-        fxCtx.fillRect(dx, dy, drawSize, drawSize);
+
+      if (Math.abs(ct.rot) > 0.005) {
+        var rcos = Math.cos(ct.rot);
+        var rsin = Math.sin(ct.rot);
+        fxCtx.setTransform(
+          dpr * rcos,
+          dpr * rsin,
+          -dpr * rsin,
+          dpr * rcos,
+          baseTx + ct.cx * dpr,
+          baseTy + ct.cy * dpr
+        );
+        transformed = true;
+        drawBeveledRoundedTile(
+          fxCtx,
+          -half,
+          -half,
+          drawSize,
+          ct.colorHex,
+          ct.topHex,
+          ct.botHex,
+          cornerRad * scale,
+          flashAmt
+        );
       } else {
-        fxCtx.fillStyle = ct.botHex;
-        fxCtx.fillRect(dx, dy + drawSize - 2.5, drawSize, 2.5);
+        if (transformed) {
+          fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+          transformed = false;
+        }
+        drawBeveledRoundedTile(
+          fxCtx,
+          ct.cx - half,
+          ct.cy - half,
+          drawSize,
+          ct.colorHex,
+          ct.topHex,
+          ct.botHex,
+          cornerRad * scale,
+          flashAmt
+        );
       }
     }
 
-    // 1. Line-clear luminous sweep beams (zero per-frame gradient allocations, O(1) swap-pop)
+    if (transformed) {
+      fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+      transformed = false;
+    }
+
+    // 1. Center-out luminous sweep beams (zero per-frame gradient allocations, O(1) swap-pop)
     arr = fxState.beams;
     for (i = arr.length - 1; i >= 0; i--) {
       var b = arr[i];
@@ -1066,32 +1448,45 @@
         continue;
       }
       var easeOut = 1 - Math.pow(1 - bt, 3);
-      var alpha = (1 - bt) * 0.58;
-      var headLen = Math.min(26, b.len * 0.22);
+      var alpha = (1 - bt) * 0.56;
+      var coreAlpha = (1 - bt) * 0.78;
+      var curLen = b.len * easeOut;
+      var headLen = Math.min(22, curLen * 0.28);
+
       if (b.dir === 'row') {
-        var curW = b.len * easeOut;
+        var rx = b.sign < 0 ? (b.x - curLen) : b.x;
         fxCtx.globalAlpha = alpha;
         fxCtx.fillStyle = b.color;
-        fxCtx.fillRect(b.x, b.y, curW, b.thick);
-        if (curW > headLen) {
-          fxCtx.globalAlpha = (1 - bt) * 0.72;
-          fxCtx.fillStyle = '#FFF6E0';
-          fxCtx.fillRect(b.x + curW - headLen, b.y, headLen, b.thick);
+        fxCtx.fillRect(rx, b.y, curLen, b.thick);
+
+        fxCtx.globalAlpha = coreAlpha * 0.45;
+        fxCtx.fillStyle = '#FFF6E2';
+        fxCtx.fillRect(rx, b.y + b.thick * 0.28, curLen, b.thick * 0.44);
+
+        if (headLen > 2) {
+          var hx = b.sign < 0 ? rx : (rx + curLen - headLen);
+          fxCtx.globalAlpha = coreAlpha;
+          fxCtx.fillRect(hx, b.y, headLen, b.thick);
         }
       } else {
-        var curH = b.len * easeOut;
+        var cy = b.sign < 0 ? (b.y - curLen) : b.y;
         fxCtx.globalAlpha = alpha;
         fxCtx.fillStyle = b.color;
-        fxCtx.fillRect(b.x, b.y, b.thick, curH);
-        if (curH > headLen) {
-          fxCtx.globalAlpha = (1 - bt) * 0.72;
-          fxCtx.fillStyle = '#FFF6E0';
-          fxCtx.fillRect(b.x, b.y + curH - headLen, b.thick, headLen);
+        fxCtx.fillRect(b.x, cy, b.thick, curLen);
+
+        fxCtx.globalAlpha = coreAlpha * 0.45;
+        fxCtx.fillStyle = '#FFF6E2';
+        fxCtx.fillRect(b.x + b.thick * 0.28, cy, b.thick * 0.44, curLen);
+
+        if (headLen > 2) {
+          var hy = b.sign < 0 ? cy : (cy + curLen - headLen);
+          fxCtx.globalAlpha = coreAlpha;
+          fxCtx.fillRect(b.x, hy, b.thick, headLen);
         }
       }
     }
 
-    // 2. Shockwave rings (zero save/restore overhead, O(1) swap-pop)
+    // 2. Shockwave rings (O(1) swap-pop)
     arr = fxState.rings;
     for (i = arr.length - 1; i >= 0; i--) {
       var r = arr[i];
@@ -1104,7 +1499,7 @@
       }
       var re = 1 - Math.pow(1 - rt, 3);
       var rad = r.startR + (r.endR - r.startR) * re;
-      fxCtx.globalAlpha = (1 - rt) * 0.76;
+      fxCtx.globalAlpha = (1 - rt) * 0.78;
       fxCtx.strokeStyle = r.color;
       fxCtx.lineWidth = Math.max(0.8, r.width * (1 - rt * 0.75));
       fxCtx.beginPath();
@@ -1152,7 +1547,7 @@
       }
     }
 
-    // 4. Particles (stoneware shards, firework comet sparks, twinkling stars, O(1) swap-pop)
+    // 4. Particles (rounded ceramic shards, firework comet sparks, twinkling stars, O(1) swap-pop)
     var dragPow60 = Math.pow(0.94, dt * 60);
     fxCtx.lineCap = 'round';
     arr = fxState.particles;
@@ -1175,7 +1570,7 @@
       p.y += p.vy * dt;
       p.rot += p.vrot * dt;
 
-      var pAlpha = pt < 0.12 ? (pt / 0.12) : Math.max(0, 1 - Math.pow((pt - 0.12) / 0.88, 1.35));
+      var pAlpha = pt < 0.1 ? (pt / 0.1) : Math.max(0, 1 - Math.pow((pt - 0.1) / 0.9, 1.35));
       fxCtx.globalAlpha = pAlpha;
 
       if (p.kind === 'spark') {
@@ -1184,7 +1579,7 @@
           transformed = false;
         }
         fxCtx.strokeStyle = p.color;
-        fxCtx.lineWidth = Math.max(1.2, p.size * (1 - pt * 0.45));
+        fxCtx.lineWidth = Math.max(1.2, p.size * (1 - pt * 0.42));
         fxCtx.beginPath();
         fxCtx.moveTo(p.px, p.py);
         fxCtx.lineTo(p.x, p.y);
@@ -1203,26 +1598,35 @@
         transformed = true;
         fxCtx.fillStyle = p.color;
         if (p.kind === 'star') {
-          var starR = p.size * (0.75 + 0.35 * Math.sin(p.age * 24));
+          var starR = p.size * (0.75 + 0.38 * Math.sin(p.age * 24));
           drawFourPointStarPath(fxCtx, starR);
         } else {
-          var curS = p.size * (1 - pt * 0.45);
-          fxCtx.fillRect(-curS * 0.5, -curS * 0.5, curS, curS);
+          var curS = p.size * (1 - pt * 0.42);
+          drawRoundRectPath(fxCtx, -curS * 0.5, -curS * 0.5, curS, curS, Math.max(1.2, curS * 0.26));
+          fxCtx.fill();
         }
       }
     }
 
     if (transformed) {
       fxCtx.setTransform(dpr, 0, 0, dpr, baseTx, baseTy);
+      transformed = false;
     }
+
+    // 5. Crisp 120fps Arcade Callouts ("chữ bắn lên" on top layer)
+    drawFxCallouts(dt, dpr, baseTx, baseTy);
+
     fxCtx.globalAlpha = 1;
 
     if (
+      fxState.shake.active ||
+      fxState.flashAlpha > 0.004 ||
       fxState.clearingTiles.length > 0 ||
       fxState.particles.length > 0 ||
       fxState.rings.length > 0 ||
       fxState.beams.length > 0 ||
-      fxState.rockets.length > 0
+      fxState.rockets.length > 0 ||
+      fxState.callouts.length > 0
     ) {
       fxState.rafId = root.requestAnimationFrame(stepFxFrame);
     }
@@ -1240,7 +1644,12 @@
       var colName = cc.color || fallbackColor;
       var x = baseX + cc.col * geo.pitch;
       var y = baseY + cc.row * geo.pitch;
-      var distCells = Math.hypot(cc.row - refR, cc.col - refC);
+      var dr = cc.row - refR;
+      var dc = cc.col - refC;
+      var distCells = Math.hypot(dr, dc);
+      var invDist = distCells > 0.1 ? (1 / distCells) : 0;
+      var pushSpeed = 16 + Math.random() * 20;
+
       fxState.clearingTiles.push({
         x: x,
         y: y,
@@ -1250,9 +1659,13 @@
         colorHex: TILE_HEX[colName] || '#D47353',
         topHex: TILE_TOP_HEX[colName] || 'rgba(255, 252, 245, 0.34)',
         botHex: TILE_BOT_HEX[colName] || 'rgba(20, 16, 12, 0.24)',
-        delay: Math.min(0.09, distCells * 0.014),
+        vx: dc * invDist * pushSpeed + (Math.random() - 0.5) * 14,
+        vy: dr * invDist * pushSpeed + (Math.random() - 0.5) * 14 - 8,
+        rot: 0,
+        vrot: (Math.random() - 0.5) * 1.1,
+        delay: Math.min(0.085, distCells * 0.013),
         age: 0,
-        life: 0.24
+        life: 0.25
       });
     }
     ensureFxLoop();
@@ -1273,37 +1686,91 @@
     ensureFxLoop();
   }
 
-  function spawnClearBeams(clearRows, clearCols, colorName, geo) {
+  function spawnClearBeams(clearRows, clearCols, colorName, geo, centerCell) {
     if (!fxCtx || !geo) return;
     var hex = TILE_HEX[colorName] || '#D47353';
     var startX = geo.originLeft - geo.layerLeft;
     var startY = geo.originTop - geo.layerTop;
     var boardSpan = 8 * geo.cellSize + 7 * geo.gap;
+    var endX = startX + boardSpan;
+    var endY = startY + boardSpan;
+    var midX = centerCell ? (startX + centerCell.col * geo.pitch + geo.cellSize * 0.5) : (startX + boardSpan * 0.5);
+    var midY = centerCell ? (startY + centerCell.row * geo.pitch + geo.cellSize * 0.5) : (startY + boardSpan * 0.5);
 
     for (var i = 0; i < clearRows.length; i++) {
       var r = clearRows[i];
-      fxState.beams.push({
-        dir: 'row',
-        x: startX,
-        y: startY + r * geo.pitch,
-        len: boardSpan,
-        thick: geo.cellSize,
-        color: hex,
-        age: 0,
-        life: 0.26
-      });
+      var ry = startY + r * geo.pitch;
+      if (midX > startX + 2) {
+        fxState.beams.push({
+          dir: 'row', sign: -1, x: midX, y: ry, len: midX - startX, thick: geo.cellSize, color: hex, age: 0, life: 0.25
+        });
+      }
+      if (endX > midX + 2) {
+        fxState.beams.push({
+          dir: 'row', sign: 1, x: midX, y: ry, len: endX - midX, thick: geo.cellSize, color: hex, age: 0, life: 0.25
+        });
+      }
     }
     for (var j = 0; j < clearCols.length; j++) {
       var c = clearCols[j];
-      fxState.beams.push({
-        dir: 'col',
-        x: startX + c * geo.pitch,
-        y: startY,
-        len: boardSpan,
-        thick: geo.cellSize,
-        color: hex,
+      var cx = startX + c * geo.pitch;
+      if (midY > startY + 2) {
+        fxState.beams.push({
+          dir: 'col', sign: -1, x: cx, y: midY, len: midY - startY, thick: geo.cellSize, color: hex, age: 0, life: 0.25
+        });
+      }
+      if (endY > midY + 2) {
+        fxState.beams.push({
+          dir: 'col', sign: 1, x: cx, y: midY, len: endY - midY, thick: geo.cellSize, color: hex, age: 0, life: 0.25
+        });
+      }
+    }
+    ensureFxLoop();
+  }
+
+  function spawnPlaceSparks(placedCells, colorName, geo) {
+    if (!fxCtx || !geo || !placedCells || placedCells.length === 0) return;
+    var maxBudget = getMaxParticleBudget();
+    var hex = TILE_HEX[colorName] || '#D47353';
+    var topHex = TILE_TOP_HEX[colorName] || '#F4C86A';
+    var baseX = geo.originLeft - geo.layerLeft + geo.cellSize * 0.5;
+    var baseY = geo.originTop - geo.layerTop + geo.cellSize * 0.5;
+
+    var sumX = 0;
+    var sumY = 0;
+    for (var i = 0; i < placedCells.length; i++) {
+      sumX += baseX + placedCells[i].col * geo.pitch;
+      sumY += baseY + placedCells[i].row * geo.pitch;
+    }
+    var cx = sumX / placedCells.length;
+    var cy = sumY / placedCells.length;
+
+    spawnShockwave(cx, cy, geo.cellSize * 1.15, topHex, 1.8);
+
+    var count = Math.min(placedCells.length + 3, 7);
+    for (var p = 0; p < count; p++) {
+      if (fxState.particles.length >= maxBudget) break;
+      var ref = placedCells[p % placedCells.length];
+      var px = baseX + ref.col * geo.pitch + (Math.random() - 0.5) * geo.cellSize * 0.7;
+      var py = baseY + ref.row * geo.pitch + (Math.random() - 0.5) * geo.cellSize * 0.7;
+      var ang = Math.atan2(py - cy, px - cx) + (Math.random() - 0.5) * 0.8;
+      var spd = 48 + Math.random() * 58;
+      fxState.particles.push({
+        kind: p === 0 ? 'star' : 'shard',
+        x: px,
+        y: py,
+        px: px,
+        py: py,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 22,
+        gravity: 190,
+        drag: 0.91,
+        size: p === 0 ? 3.8 : (3.0 + Math.random() * 2.2),
+        color: p % 2 === 0 ? topHex : hex,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 9,
         age: 0,
-        life: 0.26
+        life: 0.24 + Math.random() * 0.1
       });
     }
     ensureFxLoop();
@@ -1314,8 +1781,8 @@
     var geo = getBoardGeometry();
     var baseX = geo.originLeft - geo.layerLeft + geo.cellSize / 2;
     var baseY = geo.originTop - geo.layerTop + geo.cellSize / 2;
-    var maxCells = Math.min(cells.length, 28);
-    var perCell = (cells.length > 16 || isCompactDevice()) ? 2 : 3;
+    var maxCells = Math.min(cells.length, 30);
+    var perCell = (cells.length > 18 || isCompactDevice()) ? 2 : 3;
     var maxBudget = getMaxParticleBudget();
 
     for (var i = 0; i < maxCells; i++) {
@@ -1328,23 +1795,23 @@
       for (var p = 0; p < perCell; p++) {
         if (fxState.particles.length >= maxBudget) break;
         var angle = (Math.PI * 2 * (p + Math.random())) / perCell;
-        var speed = 75 + Math.random() * 115;
+        var speed = 82 + Math.random() * 125;
         fxState.particles.push({
-          kind: p === 0 && isRevive ? 'star' : 'shard',
+          kind: (p === 0 && (isRevive || i % 3 === 0)) ? 'star' : 'shard',
           x: cx,
           y: cy,
           px: cx,
           py: cy,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 35,
-          gravity: 260,
+          vy: Math.sin(angle) * speed - 38,
+          gravity: 265,
           drag: 0.93,
-          size: 4.5 + Math.random() * 3.8,
-          color: (p === 2 && isRevive) ? '#F4C86A' : hex,
+          size: (p === 0 && i % 3 === 0) ? (4.4 + Math.random() * 2.2) : (4.8 + Math.random() * 4.0),
+          color: (p === 2 && isRevive) ? '#F4C86A' : (p === 0 && i % 4 === 0 ? '#F4C86A' : hex),
           rot: Math.random() * Math.PI,
-          vrot: (Math.random() - 0.5) * 12,
+          vrot: (Math.random() - 0.5) * 13,
           age: 0,
-          life: 0.36 + Math.random() * 0.16
+          life: 0.38 + Math.random() * 0.18
         });
       }
     }
@@ -1389,29 +1856,158 @@
 
   function triggerBoardComboImpact(withFlash, withBump) {
     if (!dom.boardContainer) return;
-    if (withBump) {
+    if (withBump && !fxCtx) {
       restartCssAnim(dom.boardContainer, 'is-impact-bump', 'impactBump', 260);
     }
     if (withFlash) {
-      restartCssAnim(dom.boardContainer, 'is-combo-flash', 'comboFlash', 540);
+      restartCssAnim(dom.boardContainer, 'is-combo-flash', 'comboFlash', 500);
+      triggerBoardFlash(0.18, '#FFF5DC');
     }
   }
 
-  function spawnCallout(text, xPx, yPx, variant) {
-    if (!dom.fxLayer) return;
-    var el = document.createElement('div');
-    var cls = 'fx-callout';
-    if (variant === 'combo') cls += ' is-combo';
-    else if (variant === 'multi') cls += ' is-major';
-    else if (variant === 'perfect') cls += ' is-all-clear';
-    el.className = cls;
-    el.textContent = text;
-    el.style.left = xPx + 'px';
-    el.style.top = yPx + 'px';
-    dom.fxLayer.appendChild(el);
-    setTimeout(function () {
-      if (el.parentNode) el.parentNode.removeChild(el);
-    }, 900);
+  function spawnCallout(text, xPx, yPx, variant, delaySec) {
+    if (!fxCtx) return;
+    var compact = isCompactDevice();
+    var geo = cachedGeo || getBoardGeometry();
+    var layerW = geo.layerWidth || 380;
+    var layerH = geo.layerHeight || 380;
+
+    var fontSize = compact ? 20 : 23;
+    var fontFamily = '"JetBrains Mono", ui-monospace, monospace';
+    var fontWeight = '800';
+    var strokeW = 4.6;
+    var strokeColor = '#1F1E1D';
+    var fillColor = '#FFFDF7';
+    var gradTop = '#FFFDF8';
+    var gradMid = '#F8E3B8';
+    var gradBot = '#E8A872';
+    var shadowOffset = 2.6;
+    var peakScale = 1.24;
+    var life = 0.82;
+    var risePx = compact ? 38 : 46;
+    var tiltRad = ((Math.random() - 0.5) * 4.4) * (Math.PI / 180);
+    var slant = 0;
+
+    if (variant === 'multi') {
+      fontSize = compact ? 25 : 29;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.6;
+      strokeColor = '#281B16';
+      gradTop = '#FFF5C4';
+      gradMid = '#F4BD58';
+      gradBot = '#D96D49';
+      shadowOffset = 3.2;
+      peakScale = 1.3;
+      life = 1.0;
+      risePx = compact ? 42 : 52;
+      tiltRad = ((Math.random() < 0.5 ? -1 : 1) * (2.6 + Math.random() * 1.4)) * (Math.PI / 180);
+      slant = -0.1;
+    } else if (variant === 'combo') {
+      fontSize = compact ? 22 : 25;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.0;
+      strokeColor = '#231A16';
+      gradTop = '#FFF6D4';
+      gradMid = '#F6C95E';
+      gradBot = '#E2814C';
+      shadowOffset = 2.8;
+      peakScale = 1.28;
+      life = 0.96;
+      risePx = compact ? 40 : 48;
+      tiltRad = ((Math.random() - 0.5) * 3.8) * (Math.PI / 180);
+      slant = -0.07;
+    } else if (variant === 'perfect') {
+      fontSize = compact ? 24 : 28;
+      fontFamily = '"Be Vietnam Pro", sans-serif';
+      fontWeight = '700';
+      strokeW = 5.6;
+      strokeColor = '#251814';
+      gradTop = '#FFFFFF';
+      gradMid = '#FFE17A';
+      gradBot = '#E27A4E';
+      shadowOffset = 3.2;
+      peakScale = 1.34;
+      life = 1.18;
+      risePx = compact ? 46 : 56;
+      tiltRad = 0;
+      slant = -0.08;
+    }
+
+    var fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
+    fxCtx.font = fontStr;
+    var measuredW = fxCtx.measureText(text).width * peakScale;
+    var maxSafeW = layerW - 14;
+    if (measuredW > maxSafeW && measuredW > 0) {
+      var fitRatio = maxSafeW / measuredW;
+      fontSize = Math.max(14, Math.floor(fontSize * fitRatio));
+      fontStr = fontWeight + ' ' + fontSize + 'px ' + fontFamily;
+      measuredW = maxSafeW;
+    }
+
+    var halfW = measuredW * 0.5;
+    var clampedX = Math.max(halfW + 6, Math.min(layerW - halfW - 6, xPx));
+    var minY = 26;
+    var maxY = layerH - 22;
+    var clampedY = Math.max(minY, Math.min(maxY, yPx));
+
+    // Tiny star burst right on major / combo text pop
+    if ((variant === 'multi' || variant === 'perfect' || variant === 'combo') && fxState.particles.length < getMaxParticleBudget()) {
+      for (var s = 0; s < 4; s++) {
+        var ang = (Math.PI * 2 * s) / 4 + 0.4;
+        var sx = clampedX + Math.cos(ang) * Math.min(halfW * 0.65, 34);
+        var sy = clampedY + Math.sin(ang) * 14;
+        fxState.particles.push({
+          kind: 'star',
+          x: sx,
+          y: sy,
+          px: sx,
+          py: sy,
+          vx: Math.cos(ang) * 44,
+          vy: Math.sin(ang) * 32 - 20,
+          gravity: 110,
+          drag: 0.92,
+          size: variant === 'perfect' ? 5.2 : 4.2,
+          color: s % 2 === 0 ? '#FFF4DC' : '#F4C86A',
+          rot: Math.random() * Math.PI,
+          vrot: 6,
+          age: 0,
+          life: 0.42
+        });
+      }
+    }
+
+    // Prevent rapid back-to-back clears from overlapping previous active callouts
+    for (var ci = 0; ci < fxState.callouts.length; ci++) {
+      var prevC = fxState.callouts[ci];
+      if (Math.abs(prevC.x - clampedX) < 76 && Math.abs(prevC.y - clampedY) < 28) {
+        prevC.y -= 28;
+      }
+    }
+
+    fxState.callouts.push({
+      text: text,
+      x: clampedX,
+      y: clampedY,
+      font: fontStr,
+      fontSize: fontSize,
+      strokeW: strokeW,
+      strokeColor: strokeColor,
+      fillColor: fillColor,
+      gradTop: gradTop,
+      gradMid: gradMid,
+      gradBot: gradBot,
+      shadowOffset: shadowOffset,
+      peakScale: peakScale,
+      tiltRad: tiltRad,
+      slant: slant,
+      risePx: risePx,
+      delay: Math.max(0, delaySec || 0),
+      age: 0,
+      life: life
+    });
+    ensureFxLoop();
   }
 
   function getCellCenterRelative(row, col) {
@@ -1582,6 +2178,7 @@
 
       if (!ds.lastTarget || ds.lastTarget.row !== snap.row || ds.lastTarget.col !== snap.col) {
         ds.lastTarget = snap;
+        ds.snapPop = prefersReducedMotion ? 0 : 0.032;
         var prev = applyPreview(ds.piece, snap.row, snap.col);
         Sound.playSnap();
         if (prev && (prev.clearRows.length > 0 || prev.clearCols.length > 0)) {
@@ -1602,9 +2199,14 @@
     }
   }
 
-  function applyGhostTransform(x, y, scale) {
-    dom.dragGhost.style.transform =
-      'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+  function applyGhostTransform(x, y, scale, rotDeg) {
+    if (rotDeg && Math.abs(rotDeg) > 0.04) {
+      dom.dragGhost.style.transform =
+        'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) rotate(' + rotDeg.toFixed(2) + 'deg) scale(' + scale.toFixed(3) + ')';
+    } else {
+      dom.dragGhost.style.transform =
+        'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0) scale(' + scale.toFixed(3) + ')';
+    }
   }
 
   function stepDragFrame(now) {
@@ -1612,28 +2214,62 @@
     var ds = dragState;
     ds.rafId = null;
 
+    var dt = ds.lastRenderTime ? Math.max(0.001, Math.min(0.04, (now - ds.lastRenderTime) / 1000)) : (1 / 60);
+    ds.lastRenderTime = now;
+
     var elapsed = now - ds.pickupStartTime;
+    var needsMoreFrames = false;
+
     if (elapsed < PICKUP_GLIDE_MS) {
       var t = Math.max(0, elapsed / PICKUP_GLIDE_MS);
       var eased = 1 - Math.pow(1 - t, 3);
       ds.renderX = ds.pickupX + (ds.targetX - ds.pickupX) * eased;
       ds.renderY = ds.pickupY + (ds.targetY - ds.pickupY) * eased;
-      ds.renderScale = ds.startScale + (1.0 - ds.startScale) * eased;
-      applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale);
-      scheduleDragRender(ds);
-      return;
+      var targetPickupScale = prefersReducedMotion ? 1.0 : PICKUP_OVERSHOOT_SCALE;
+      ds.renderScale = ds.startScale + (targetPickupScale - ds.startScale) * eased;
+      needsMoreFrames = true;
+    } else {
+      ds.renderX = ds.targetX;
+      ds.renderY = ds.targetY;
+      var restScale = prefersReducedMotion ? 1.0 : HELD_GHOST_SCALE;
+      var settleElapsed = elapsed - PICKUP_GLIDE_MS;
+      var baseScale = restScale;
+      if (!prefersReducedMotion && settleElapsed < 90) {
+        var st = Math.min(1, settleElapsed / 90);
+        baseScale = PICKUP_OVERSHOOT_SCALE + (restScale - PICKUP_OVERSHOOT_SCALE) * (1 - Math.pow(1 - st, 2));
+        needsMoreFrames = true;
+      }
+      if (ds.snapPop > 0.002) {
+        ds.snapPop *= Math.pow(0.76, dt * 60);
+        if (ds.snapPop < 0.002) ds.snapPop = 0;
+        else needsMoreFrames = true;
+      }
+      ds.renderScale = baseScale + ds.snapPop;
     }
 
-    ds.renderX = ds.targetX;
-    ds.renderY = ds.targetY;
-    ds.renderScale = 1.0;
-    applyGhostTransform(ds.renderX, ds.renderY, 1.0);
+    if (!prefersReducedMotion) {
+      ds.targetTilt *= Math.pow(0.84, dt * 60);
+      ds.tiltDeg += (ds.targetTilt - ds.tiltDeg) * Math.min(1, dt * 20);
+      if (Math.abs(ds.tiltDeg) > 0.05 || Math.abs(ds.targetTilt) > 0.05) {
+        needsMoreFrames = true;
+      } else {
+        ds.tiltDeg = 0;
+        ds.targetTilt = 0;
+      }
+    } else {
+      ds.tiltDeg = 0;
+    }
+
+    applyGhostTransform(ds.renderX, ds.renderY, ds.renderScale, ds.tiltDeg);
+    if (needsMoreFrames) {
+      scheduleDragRender(ds);
+    }
   }
 
   function scheduleDragRender(ds) {
     if (!ds || ds.rafId) return;
     if (typeof root.requestAnimationFrame !== 'function') {
-      applyGhostTransform(ds.targetX, ds.targetY, 1.0);
+      applyGhostTransform(ds.targetX, ds.targetY, HELD_GHOST_SCALE, 0);
       return;
     }
     ds.rafId = root.requestAnimationFrame(stepDragFrame);
@@ -1650,16 +2286,25 @@
     if (!dragState) return;
     var ds = dragState;
     var coords = computeDragTarget(ds, clientX, clientY);
+    var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+
+    if (!prefersReducedMotion && ds.prevMoveTime) {
+      var dtMove = Math.max(4, now - ds.prevMoveTime);
+      var vx = (coords.left - ds.prevTargetX) / dtMove;
+      ds.targetTilt = Math.max(-3.0, Math.min(3.0, vx * 1.45));
+    }
+    ds.prevMoveTime = now;
+    ds.prevTargetX = coords.left;
     ds.targetX = coords.left;
     ds.targetY = coords.top;
 
-    var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     if (now - ds.pickupStartTime >= PICKUP_GLIDE_MS) {
-      stopDragLoop(ds);
       ds.renderX = coords.left;
       ds.renderY = coords.top;
-      ds.renderScale = 1.0;
-      applyGhostTransform(coords.left, coords.top, 1.0);
+      applyGhostTransform(coords.left, coords.top, ds.renderScale || HELD_GHOST_SCALE, ds.tiltDeg);
+      if (Math.abs(ds.targetTilt) > 0.05 || Math.abs(ds.tiltDeg) > 0.05 || ds.snapPop > 0.002) {
+        scheduleDragRender(ds);
+      }
     } else {
       scheduleDragRender(ds);
     }
@@ -1730,7 +2375,7 @@
       : function (fn) { return setTimeout(fn, 0); };
     nextFrame(function () {
       if (!dom.dragGhost || dom.dragGhost.hidden) return;
-      applyGhostTransform(returnLeft, returnTop, targetScale);
+      applyGhostTransform(returnLeft, returnTop, targetScale, 0);
       dom.dragGhost.style.opacity = '0.82';
     });
 
@@ -1744,8 +2389,9 @@
       }
       if (slotEl) {
         slotEl.classList.remove('is-dragging-source');
+        restartCssAnim(slotEl, 'is-slot-landed', 'slotLand' + slotIdx, 190);
       }
-    }, 140);
+    }, 135);
   }
 
   function resolveTraySlotFromPoint(clientX, clientY, targetEl) {
@@ -1824,6 +2470,7 @@
     var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 
     if (slotEl) {
+      slotEl.classList.remove('is-slot-landed');
       slotEl.classList.add('is-dragging-source');
     }
 
@@ -1845,9 +2492,15 @@
       pickupX: initX,
       pickupY: initY,
       pickupStartTime: now,
+      lastRenderTime: now,
+      prevMoveTime: now,
+      prevTargetX: initX,
       renderX: initX,
       renderY: initY,
       renderScale: startScale,
+      snapPop: 0,
+      tiltDeg: 0,
+      targetTilt: 0,
       targetX: 0,
       targetY: 0,
       rafId: null,
@@ -1863,11 +2516,12 @@
     var coords = computeDragTarget(dragState, e.clientX, e.clientY);
     dragState.targetX = coords.left;
     dragState.targetY = coords.top;
-    applyGhostTransform(dragState.renderX, dragState.renderY, dragState.renderScale);
+    dragState.prevTargetX = coords.left;
+    applyGhostTransform(dragState.renderX, dragState.renderY, dragState.renderScale, 0);
 
     updateDragSnapPreview(dragState, coords.left, coords.top);
     scheduleDragRender(dragState);
-    Sound.playPickup();
+    Sound.playPickup(slotIndex);
     triggerHaptic(6);
   }
 
@@ -1944,7 +2598,7 @@
       selectedSlot = null;
     } else {
       selectedSlot = slotIndex;
-      Sound.playPickup();
+      Sound.playPickup(slotIndex);
     }
     renderTray();
   }
@@ -2019,6 +2673,22 @@
     return !tray[0] && !tray[1] && !tray[2];
   }
 
+  function clearJustPlacedNodes() {
+    if (justPlacedTimer) {
+      clearTimeout(justPlacedTimer);
+      justPlacedTimer = null;
+    }
+    for (var i = 0; i < justPlacedNodes.length; i++) {
+      justPlacedNodes[i].classList.remove('is-just-placed');
+    }
+    justPlacedNodes.length = 0;
+  }
+
+  function scheduleJustPlacedCleanup() {
+    if (justPlacedNodes.length === 0) return;
+    justPlacedTimer = setTimeout(clearJustPlacedNodes, 220);
+  }
+
   function commitPlacement(slotIndex, row, col) {
     var piece = state.tray[slotIndex];
     if (!piece) return;
@@ -2049,50 +2719,68 @@
     var midIdx = Math.floor(res.placedCells.length / 2);
     var midCell = res.placedCells[midIdx] || { row: row, col: col };
     var center = getCellCenterRelative(midCell.row, midCell.col);
+    var dirX = (midCell.col - 3.5) / 3.5;
+    var dirY = (midCell.row - 3.5) / 3.5;
 
     updateScoreUI(false);
 
+    var geo = getBoardGeometry();
+
     if (justBrokeRecord) {
-      var geoRec = getBoardGeometry();
-      spawnFireworks(geoRec.layerWidth / 2, geoRec.layerHeight * 0.25, 3, 2);
-      spawnCallout('KỶ LỤC MỚI · NEW BEST!', geoRec.layerWidth / 2, Math.max(30, geoRec.layerHeight * 0.16), 'perfect');
+      Sound.playNewBest();
+      if (dom.bestPill) {
+        restartCssAnim(dom.bestPill, 'is-new-best', 'newBestPill', 580);
+      }
+      spawnFireworks(geo.layerWidth / 2, geo.layerHeight * 0.25, 3, 2);
+      spawnCallout('KỶ LỤC MỚI · NEW BEST!', geo.layerWidth / 2, Math.max(46, geo.layerHeight * 0.22), 'perfect', 0.04);
     }
 
     var needsRefill = isTrayEmpty(state.tray);
+    clearJustPlacedNodes();
 
     if (res.lineCount > 0) {
       Sound.playClear(res.lineCount, res.nextCombo);
-      triggerHaptic(res.lineCount >= 2 || res.nextCombo >= 2 ? [10, 22, 14] : 12);
+      triggerHaptic(res.lineCount >= 2 || res.nextCombo >= 2 ? [12, 20, 16] : 14);
       if (res.allClear) {
         Sound.playAllClear();
       }
 
-      var geo = getBoardGeometry();
-
-      // Sync DOM board immediately (0ms input lockout!), while Canvas renders the 120fps tile explosion
+      // Sync DOM board immediately (0ms input lockout!), while Canvas renders 120fps tile shatter + shake
       renderBoard(false);
 
-      // Pop-animate any placed cells that were not part of the cleared lines
+      // Pop-animate any placed cells that were not part of the cleared lines (zero per-cell timer closure)
       for (var p = 0; p < res.placedCells.length; p++) {
         var sp = res.placedCells[p];
         if (res.board[sp.row][sp.col] !== null) {
           var sCel = cellEls[sp.row][sp.col];
           sCel.classList.add('is-just-placed');
-          (function (node) {
-            setTimeout(function () {
-              node.classList.remove('is-just-placed');
-            }, 210);
-          })(sCel);
+          justPlacedNodes.push(sCel);
         }
       }
-
-      spawnClearingTilesFx(res.clearedCells, piece.color, midCell, geo);
-      spawnClearBeams(res.clearRows, res.clearCols, piece.color, geo);
-      spawnCeramicParticles(res.clearedCells, false);
-      spawnShockwave(center.x, center.y, res.lineCount >= 2 ? 115 : 74, TILE_HEX[piece.color] || '#D47353', 2.8);
+      scheduleJustPlacedCleanup();
 
       var isComboClear = res.nextCombo >= 2;
       var isMajorClear = res.lineCount >= 2 || res.allClear;
+      var isMegaClear = res.allClear || res.lineCount >= 3 || res.nextCombo >= 4;
+
+      if (isMegaClear) {
+        triggerBoardShake('mega', dirX, dirY);
+        triggerBoardFlash(0.24, '#FFF6E0');
+      } else if (isMajorClear || isComboClear) {
+        triggerBoardShake('clear2', dirX, dirY);
+        triggerBoardFlash(0.15, '#FFF5DF');
+      } else {
+        triggerBoardShake('clear1', dirX, dirY);
+      }
+
+      spawnClearingTilesFx(res.clearedCells, piece.color, midCell, geo);
+      spawnClearBeams(res.clearRows, res.clearCols, piece.color, geo, midCell);
+      spawnCeramicParticles(res.clearedCells, false);
+      spawnShockwave(center.x, center.y, isMegaClear ? 132 : (isMajorClear ? 108 : 78), TILE_HEX[piece.color] || '#D47353', isMajorClear ? 3.2 : 2.6);
+      if (isMajorClear || isComboClear) {
+        spawnShockwave(center.x, center.y, 146, '#F4C86A', 2.0);
+      }
+
       triggerBoardComboImpact(isComboClear || isMajorClear, isComboClear || isMajorClear);
 
       if (res.allClear) {
@@ -2102,39 +2790,44 @@
         spawnFireworks(center.x, center.y, shells, Math.min(4, shells));
       }
 
-      // Authentic Block Blast praise & point popups
-      spawnCallout('+' + res.totalPoints, center.x, center.y - 10, 'points');
+      // Non-overlapping staggered arcade pop-up typography ("chữ bắn lên")
+      var hasPraise = res.allClear || res.lineCount >= 2;
+      var hasComboBanner = res.nextCombo >= 2;
+      var anchorY = Math.max(76, Math.min((geo.layerHeight || 380) - 44, center.y));
+
+      spawnCallout('+' + res.totalPoints, center.x, anchorY + (hasPraise || hasComboBanner ? 22 : -4), 'points', 0.03);
 
       if (res.allClear) {
-        spawnCallout('ALL CLEAR! +300', geo.layerWidth / 2, geo.layerHeight * 0.44, 'perfect');
+        spawnCallout('ALL CLEAR! +300', (geo.layerWidth || 380) / 2, (geo.layerHeight || 380) * 0.44, 'perfect', 0);
       } else if (res.lineCount >= 2) {
         var label = res.lineCount === 2 ? 'GREAT!'
           : (res.lineCount === 3 ? 'AMAZING!'
           : (res.lineCount === 4 ? 'EXCELLENT!' : 'UNBELIEVABLE!'));
-        spawnCallout(label, center.x, Math.max(36, center.y - 40), 'multi');
+        spawnCallout(label, center.x, Math.max(46, anchorY - 26), 'multi', 0);
       }
 
-      if (res.nextCombo >= 2) {
+      if (hasComboBanner) {
         var comboText = res.nextCombo >= 3 ? ('COMBO ×' + res.nextCombo + ' ★') : ('COMBO ×' + res.nextCombo);
-        spawnCallout(comboText, center.x, Math.max(24, center.y - (res.lineCount >= 2 ? 68 : 40)), 'combo');
+        var comboY = hasPraise ? Math.max(24, anchorY - 70) : Math.max(40, anchorY - 26);
+        spawnCallout(comboText, center.x, comboY, 'combo', hasPraise ? 0.075 : 0);
       }
 
       // Immediate refill / next move with 0ms dead-zone
       finishPostMove(needsRefill);
     } else {
-      // Non-clearing placement: update placed cells via diffed render
+      // Non-clearing placement: tactile ceramic thud + micro spark + zero-closure pop
+      triggerBoardShake('place', dirX, dirY);
+      spawnPlaceSparks(res.placedCells, piece.color, geo);
+
       for (var i = 0; i < res.placedCells.length; i++) {
         var pc = res.placedCells[i];
         var cel = cellEls[pc.row][pc.col];
         clearAllColorClasses(cel);
         cel.classList.add('is-filled', 'tile-' + piece.color, 'is-just-placed');
         renderedBoard[pc.row][pc.col] = res.board[pc.row][pc.col];
-        (function (node) {
-          setTimeout(function () {
-            node.classList.remove('is-just-placed');
-          }, 210);
-        })(cel);
+        justPlacedNodes.push(cel);
       }
+      scheduleJustPlacedCleanup();
       finishPostMove(needsRefill);
     }
   }
@@ -2172,7 +2865,9 @@
     Sound.playGameOver();
     triggerHaptic([18, 36, 22]);
 
-    if (dom.boardContainer) {
+    if (fxCtx) {
+      triggerBoardShake('gameover', 1, 0);
+    } else if (dom.boardContainer) {
       restartCssAnim(dom.boardContainer, 'is-gameover-shake', 'gameOverShake', 540);
     }
 
@@ -2447,6 +3142,11 @@
     var rev = Engine.reviveBoard(state.board);
     Sound.playRevive();
 
+    // Measure static board before procedural shake starts
+    var geoRev = getBoardGeometry(true);
+    var rx = (geoRev.layerWidth || 380) / 2;
+    var ry = (geoRev.layerHeight || 380) * 0.46;
+
     // Animate blast on cleared cells before emptying them
     for (var i = 0; i < rev.clearedCells.length; i++) {
       var cc = rev.clearedCells[i];
@@ -2456,13 +3156,12 @@
     }
 
     spawnCeramicParticles(rev.clearedCells, true);
-    var geoRev = getBoardGeometry(true);
-    var rx = (geoRev.layerWidth || 380) / 2;
-    var ry = (geoRev.layerHeight || 380) * 0.46;
-    spawnShockwave(rx, ry, 140, '#D47353', 3.4);
+    spawnShockwave(rx, ry, 145, '#D47353', 3.4);
     spawnFireworks(rx, ry, 4, 3);
+    triggerBoardShake('mega', 0, 1);
+    triggerBoardFlash(0.26, '#FFF4DC');
     triggerBoardComboImpact(true, true);
-    spawnCallout('REVIVE BLAST!', rx, ry, 'perfect');
+    spawnCallout('REVIVE BLAST!', rx, ry, 'perfect', 0);
 
     state.board = rev.board;
     state.revivesUsed = (state.revivesUsed || 0) + 1;
@@ -2710,6 +3409,7 @@
     }
 
     cleanupDragUI(true);
+    clearJustPlacedNodes();
     clearFxCanvas();
     hideBoardToast();
 
@@ -2719,6 +3419,10 @@
     currentQuiz = null;
 
     if (dom.quizModal) dom.quizModal.hidden = true;
+    if (dom.bestPill) dom.bestPill.classList.remove('is-new-best');
+    for (var sIdx = 0; sIdx < 3; sIdx++) {
+      if (dom.traySlots[sIdx]) dom.traySlots[sIdx].classList.remove('is-slot-landed');
+    }
     if (dom.boardContainer) {
       dom.boardContainer.classList.remove('is-gameover-shake', 'is-combo-flash', 'is-impact-bump');
       dom.boardContainer.removeAttribute('data-combo-tier');

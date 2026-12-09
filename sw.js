@@ -1,19 +1,19 @@
-const CACHE_VERSION = 'micro-blast-v6';
+const CACHE_VERSION = 'micro-blast-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './styles.css?v=6',
+  './styles.css?v=7',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=6',
+  './manifest.webmanifest?v=7',
   './js/questions.js',
   './js/sound.js',
   './js/engine.js',
   './js/app.js',
   './icons/icon-180.png',
-  './icons/icon-180.png?v=6',
-  './icons/icon-192.png?v=6',
-  './icons/icon-512.png?v=6'
+  './icons/icon-180.png?v=7',
+  './icons/icon-192.png?v=7',
+  './icons/icon-512.png?v=7'
 ];
 
 self.addEventListener('install', (event) => {
