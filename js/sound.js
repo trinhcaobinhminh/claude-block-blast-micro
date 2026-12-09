@@ -108,6 +108,25 @@
     global.addEventListener('pointerdown', handleGesture, { capture: true, passive: true });
     global.addEventListener('click', handleGesture, { capture: true, passive: true });
     global.addEventListener('keydown', handleGesture, { capture: true, passive: true });
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', function () {
+        if (!audioCtx) return;
+        try {
+          if (document.visibilityState === 'hidden') {
+            if (audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
+              var sp = audioCtx.suspend();
+              if (sp && typeof sp.catch === 'function') sp.catch(function () {});
+            }
+          } else if (!muted && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+            var rp = audioCtx.resume();
+            if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+          }
+        } catch (e) {
+          // Ignore suspend/resume errors
+        }
+      });
+    }
   }
 
   bindUnlockListeners();
@@ -150,6 +169,7 @@
 
       var osc = ctx.createOscillator();
       var gainNode = ctx.createGain();
+      var filter = null;
 
       osc.type = type;
       osc.frequency.setValueAtTime(freqStart, start);
@@ -162,7 +182,7 @@
       gainNode.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
       if (useFilter && typeof ctx.createBiquadFilter === 'function') {
-        var filter = ctx.createBiquadFilter();
+        filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.setValueAtTime(opts.filterFreq || 3400, start);
         filter.Q.setValueAtTime(opts.filterQ !== undefined ? opts.filterQ : 0.8, start);
@@ -172,6 +192,16 @@
         osc.connect(gainNode);
       }
       gainNode.connect(masterGain);
+
+      osc.onended = function () {
+        try {
+          osc.disconnect();
+          gainNode.disconnect();
+          if (filter) filter.disconnect();
+        } catch (e) {
+          // Ignore disconnect errors
+        }
+      };
 
       osc.start(start);
       osc.stop(start + duration + 0.025);

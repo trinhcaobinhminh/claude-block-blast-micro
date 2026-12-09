@@ -11,32 +11,42 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Micro Blast">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=5">
-  <link rel="manifest" href="manifest.webmanifest?v=5">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=6">
+  <link rel="manifest" href="manifest.webmanifest?v=6">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FAF9F5'/%3E%3Crect x='4.5' y='4.5' width='10.2' height='10.2' rx='2.6' fill='%23D97757'/%3E%3Crect x='4.5' y='17.3' width='10.2' height='10.2' rx='2.6' fill='%23CFA046'/%3E%3Crect x='17.3' y='17.3' width='10.2' height='10.2' rx='2.6' fill='%23648C6E'/%3E%3Cpath d='M22.4 3.5l1.6 4.5 4.5 1.6-4.5 1.6-1.6 4.5-1.6-4.5-4.5-1.6 4.5-1.6z' fill='%23D97757'/%3E%3Ccircle cx='22.4' cy='9.6' r='1.4' fill='%23F4C86A'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700;800&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Editorial Header -->
-    <header class="app-header">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect x="4" y="4" width="10.5" height="10.5" rx="2.6" fill="#D97757"/>
-            <rect x="4" y="17.5" width="10.5" height="10.5" rx="2.6" fill="#CFA046"/>
-            <rect x="17.5" y="17.5" width="10.5" height="10.5" rx="2.6" fill="#648C6E"/>
-            <rect x="18" y="4.5" width="9.5" height="9.5" rx="2.4" fill="currentColor" opacity="0.16"/>
-            <path d="M22.75 3.6L24.2 7.8L28.4 9.25L24.2 10.7L22.75 14.9L21.3 10.7L17.1 9.25L21.3 7.8L22.75 3.6Z" fill="#D97757"/>
-            <circle cx="22.75" cy="9.25" r="1.35" fill="#F4C86A"/>
+    <!-- Zone 1: Block Blast Compact Top HUD Bar -->
+    <header class="app-header bb-hud">
+      <div class="bb-hud-left">
+        <div class="bb-best-pill" title="Điểm kỷ lục cao nhất">
+          <svg class="crown-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+            <path d="M3.5 17.5L2.5 7.5L7.8 11.2L12 4.8L16.2 11.2L21.5 7.5L20.5 17.5H3.5Z" fill="#CFA046" stroke="#A67C2A" stroke-width="1.4" stroke-linejoin="round"/>
+            <rect x="4" y="18.2" width="16" height="2.3" rx="1.15" fill="#A67C2A"/>
           </svg>
-        </span>
-        <div class="brand-text">
-          <h1>Micro Blast</h1>
-          <span class="brand-sub">Ch. 1–14 · v5.0</span>
+          <span id="best-value" class="metric-value metric-value-best">0</span>
+        </div>
+
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="4" y="4" width="10.5" height="10.5" rx="2.6" fill="#D97757"/>
+              <rect x="4" y="17.5" width="10.5" height="10.5" rx="2.6" fill="#CFA046"/>
+              <rect x="17.5" y="17.5" width="10.5" height="10.5" rx="2.6" fill="#648C6E"/>
+              <rect x="18" y="4.5" width="9.5" height="9.5" rx="2.4" fill="currentColor" opacity="0.16"/>
+              <path d="M22.75 3.6L24.2 7.8L28.4 9.25L24.2 10.7L22.75 14.9L21.3 10.7L17.1 9.25L21.3 7.8L22.75 3.6Z" fill="#D97757"/>
+              <circle cx="22.75" cy="9.25" r="1.35" fill="#F4C86A"/>
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1>Micro Blast</h1>
+            <span class="brand-sub">Ch. 1–14 · v6.0</span>
+          </div>
         </div>
       </div>
 
@@ -91,21 +101,12 @@
 
     <!-- Main Game Stage -->
     <main class="game-stage">
-      <!-- Score & Status Strip -->
-      <section class="score-strip" aria-label="Điểm số và độ chính xác">
-        <div class="score-metrics">
-          <div class="metric">
-            <span class="metric-label">Điểm</span>
-            <span id="score-value" class="metric-value">0</span>
-          </div>
-          <div class="metric-divider" aria-hidden="true"></div>
-          <div class="metric">
-            <span class="metric-label">Kỷ lục</span>
-            <span id="best-value" class="metric-value metric-value-best">0</span>
-          </div>
+      <!-- Zone 2: Block Blast Hero Centered Score & Fixed-Height Status Row -->
+      <section class="hero-score-stage" aria-label="Điểm số và độ chính xác">
+        <div class="hero-score-wrap">
+          <span id="score-value" class="hero-score-value metric-value">0</span>
         </div>
-
-        <div class="score-status">
+        <div class="hero-meta-bar">
           <span id="combo-pill" class="combo-pill is-hidden" aria-live="polite">COMBO ×1</span>
           <button type="button" id="quiz-accuracy-btn" class="accuracy-btn" title="Xem thống kê câu hỏi Kinh tế vi mô">
             <span class="accuracy-dot" aria-hidden="true"></span>
@@ -114,7 +115,7 @@
         </div>
       </section>
 
-      <!-- 8x8 Tactile Board -->
+      <!-- Zone 3: 8x8 Block Blast Recessed Board Well -->
       <section class="board-shell" aria-label="Khu vực bảng xếp khối">
         <div id="board-container" class="board-container">
           <div id="game-board" class="game-board" role="grid" aria-label="Bảng Block Blast 8×8"></div>
@@ -125,14 +126,14 @@
         </div>
       </section>
 
-      <!-- 3-Slot Piece Tray -->
-      <section class="tray-section" aria-label="Khay khối hiện có">
+      <!-- Zone 4: Block Blast Open 3-Slot Piece Spawner Dock -->
+      <section id="tray-dock" class="tray-section" aria-label="Khay khối hiện có">
         <div id="piece-tray" class="piece-tray">
           <div id="tray-slot-0" class="tray-slot" data-slot="0" role="button" tabindex="0" aria-label="Khối số 1"></div>
           <div id="tray-slot-1" class="tray-slot" data-slot="1" role="button" tabindex="0" aria-label="Khối số 2"></div>
           <div id="tray-slot-2" class="tray-slot" data-slot="2" role="button" tabindex="0" aria-label="Khối số 3"></div>
         </div>
-        <p class="stage-hint"><span class="hint-desktop">Kéo thả khối hoặc nhấn phím <kbd>1</kbd>–<kbd>3</kbd> · </span><span class="hint-mobile">Chạm hoặc kéo thả khối · </span>Hết nước đi → Trả lời lý thuyết Vi mô (Ch. 1–14) để Hồi sinh</p>
+        <p class="stage-hint"><span class="hint-desktop">Kéo thả khối hoặc nhấn phím <kbd>1</kbd>–<kbd>3</kbd> · </span><span class="hint-mobile">Kéo thả khối vào bảng · </span>Hết nước đi → Trả lời lý thuyết Vi mô (Ch. 1–14) để Hồi sinh</p>
       </section>
     </main>
   </div>

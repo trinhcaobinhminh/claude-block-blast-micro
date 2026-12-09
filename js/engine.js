@@ -18,15 +18,28 @@
   function defineShape(id, cells, tier, weight) {
     var maxR = 0;
     var maxC = 0;
-    for (var i = 0; i < cells.length; i++) {
+    var i;
+    for (i = 0; i < cells.length; i++) {
       if (cells[i][0] > maxR) maxR = cells[i][0];
       if (cells[i][1] > maxC) maxC = cells[i][1];
+    }
+    var rows = maxR + 1;
+    var cols = maxC + 1;
+    var rowCounts = new Array(rows);
+    var colCounts = new Array(cols);
+    for (i = 0; i < rows; i++) rowCounts[i] = 0;
+    for (i = 0; i < cols; i++) colCounts[i] = 0;
+    for (i = 0; i < cells.length; i++) {
+      rowCounts[cells[i][0]]++;
+      colCounts[cells[i][1]]++;
     }
     return {
       id: id,
       cells: cells,
-      rows: maxR + 1,
-      cols: maxC + 1,
+      rows: rows,
+      cols: cols,
+      rowCounts: rowCounts,
+      colCounts: colCounts,
       tier: tier,
       weight: weight
     };
@@ -258,16 +271,19 @@
       rowCounts[r] = rc;
     }
 
-    // Aggregate per-row and per-col cell deltas for this piece once
-    var pieceRowCounts = [0, 0, 0, 0, 0];
-    var pieceColCounts = [0, 0, 0, 0, 0];
-    for (i = 0; i < piece.cells.length; i++) {
-      pieceRowCounts[piece.cells[i][0]]++;
-      pieceColCounts[piece.cells[i][1]]++;
-    }
-
     var pRows = piece.rows || 1;
     var pCols = piece.cols || 1;
+    var pieceRowCounts = piece.rowCounts;
+    var pieceColCounts = piece.colCounts;
+    if (!pieceRowCounts || !pieceColCounts) {
+      pieceRowCounts = [0, 0, 0, 0, 0];
+      pieceColCounts = [0, 0, 0, 0, 0];
+      for (i = 0; i < piece.cells.length; i++) {
+        pieceRowCounts[piece.cells[i][0]]++;
+        pieceColCounts[piece.cells[i][1]]++;
+      }
+    }
+
     var maxRow = BOARD_SIZE - pRows;
     var maxCol = BOARD_SIZE - pCols;
     var clearing = [];
@@ -387,16 +403,39 @@
     return shape.weight;
   }
 
-  function pickWeightedShape(score, allowLarge) {
-    var total = 0;
-    var weights = new Array(SHAPES.length);
-    for (var i = 0; i < SHAPES.length; i++) {
-      var sh = SHAPES[i];
-      var w = (!allowLarge && sh.tier === 'large') ? 0 : getShapeWeightForScore(sh, score);
-      weights[i] = w;
-      total += w;
+  // Precomputed cumulative/bracket weight tables across the 4 score brackets (zero per-draw allocations)
+  var BRACKET_SCORES = [0, 500, 2000, 6000];
+  var WEIGHT_TABLES = (function buildWeightTables() {
+    var tables = new Array(BRACKET_SCORES.length);
+    for (var b = 0; b < BRACKET_SCORES.length; b++) {
+      var refScore = BRACKET_SCORES[b];
+      var withLarge = new Array(SHAPES.length);
+      var noLarge = new Array(SHAPES.length);
+      var totalLarge = 0;
+      var totalNoLarge = 0;
+      for (var i = 0; i < SHAPES.length; i++) {
+        var sh = SHAPES[i];
+        var w = getShapeWeightForScore(sh, refScore);
+        withLarge[i] = w;
+        totalLarge += w;
+        var wn = sh.tier === 'large' ? 0 : w;
+        noLarge[i] = wn;
+        totalNoLarge += wn;
+      }
+      tables[b] = {
+        allow: { weights: withLarge, total: totalLarge },
+        deny: { weights: noLarge, total: totalNoLarge }
+      };
     }
-    var r = Math.random() * total;
+    return tables;
+  })();
+
+  function pickWeightedShape(score, allowLarge) {
+    var s = Number(score) || 0;
+    var bracketIdx = s < 350 ? 0 : (s < 1500 ? 1 : (s < 5000 ? 2 : 3));
+    var entry = allowLarge ? WEIGHT_TABLES[bracketIdx].allow : WEIGHT_TABLES[bracketIdx].deny;
+    var weights = entry.weights;
+    var r = Math.random() * entry.total;
     for (var j = 0; j < SHAPES.length; j++) {
       r -= weights[j];
       if (r <= 0) return SHAPES[j];
@@ -406,9 +445,9 @@
 
   function makePieceFromShape(shape, color) {
     uidCounter++;
-    var clonedCells = [];
+    var clonedCells = new Array(shape.cells.length);
     for (var i = 0; i < shape.cells.length; i++) {
-      clonedCells.push([shape.cells[i][0], shape.cells[i][1]]);
+      clonedCells[i] = [shape.cells[i][0], shape.cells[i][1]];
     }
     return {
       uid: 'p_' + uidCounter + '_' + Math.random().toString(36).slice(2, 6),
@@ -416,6 +455,8 @@
       cells: clonedCells,
       rows: shape.rows,
       cols: shape.cols,
+      rowCounts: shape.rowCounts,
+      colCounts: shape.colCounts,
       color: color
     };
   }

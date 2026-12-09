@@ -1,19 +1,19 @@
-const CACHE_VERSION = 'micro-blast-v5';
+const CACHE_VERSION = 'micro-blast-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './styles.css?v=5',
+  './styles.css?v=6',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=5',
+  './manifest.webmanifest?v=6',
   './js/questions.js',
   './js/sound.js',
   './js/engine.js',
   './js/app.js',
   './icons/icon-180.png',
-  './icons/icon-180.png?v=5',
-  './icons/icon-192.png?v=5',
-  './icons/icon-512.png?v=5'
+  './icons/icon-180.png?v=6',
+  './icons/icon-192.png?v=6',
+  './icons/icon-512.png?v=6'
 ];
 
 self.addEventListener('install', (event) => {
@@ -40,24 +40,28 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Network-first with cache fallback for same-origin app assets
+  // Instant-boot Stale-While-Revalidate for same-origin app assets (<50ms PWA launch)
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
-          }
-          return response;
+      caches.open(CACHE_VERSION).then((cache) => (
+        cache.match(request).then((cached) => {
+          const networkFetch = fetch(request)
+            .then((response) => {
+              if (response && response.status === 200 && response.type === 'basic') {
+                cache.put(request, response.clone());
+              }
+              return response;
+            })
+            .catch(() => {
+              if (cached) return cached;
+              if (request.mode === 'navigate') {
+                return cache.match('./index.html');
+              }
+              return undefined;
+            });
+          return cached || networkFetch;
         })
-        .catch(() => caches.match(request).then((cached) => {
-          if (cached) return cached;
-          if (request.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
-          return undefined;
-        }))
+      ))
     );
     return;
   }

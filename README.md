@@ -1,24 +1,25 @@
-# Micro Blast (v5.0)
+# Micro Blast (v6.0)
 
-**Block Blast 8×8 chuẩn thông số kỹ thuật gốc tối ưu 120fps mượt mà cho điện thoại & iPhone PWA kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong giao diện giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA chơi offline 100%), kéo-thả 1:1 không trễ khung hình, pháo hoa Canvas 2D tối ưu GPU và âm thanh Web Audio tổng hợp chuẩn iOS Safari.
+**Block Blast 8×8 chuẩn giao diện & thông số kỹ thuật gốc, tối ưu tốc độ tối đa 120fps và phản hồi tức thì 0ms khi thao tác nhanh trên điện thoại, kết hợp ôn tập lý thuyết Kinh tế vi mô (Chương 1–14)** trong hệ màu giấy ấm (*Warm Parchment*) & than ấm (*Warm Charcoal*) lấy cảm hứng từ Anthropic Claude. Hỗ trợ cài trực tiếp lên màn hình chính iPhone (iOS PWA khởi động tức thì offline 100%), pháo hoa Canvas 2D và âm thanh Web Audio tổng hợp chuẩn iOS Safari.
 
-> **English Summary:** **Micro Blast** is a zero-build, offline-ready iOS/Mobile & Desktop Block Blast puzzle game styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Built to match official Block Blast technical mechanics (8×8 grid, 41 polyominoes, `10 × L × (L-1) × C` combo math, 2-grace-move streak window, `+300` all-clear bonus, color-matched clear previews, and zero-lag 1:1 touch drag + mobile-first iOS PWA layout), paired with a **bilingual pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** on Game Over.
+> **English Summary:** **Micro Blast v6.0** is a zero-build, instant-boot iOS/Mobile & Desktop Block Blast puzzle game adopting the authentic 4-zone Block Blast Arcade template (top Crown Best bar, giant centered Hero Score, 3D beveled mineral stoneware 8×8 board, and borderless 3-piece spawner dock) styled in Anthropic Claude's Warm Parchment & Charcoal editorial palette. Features 0ms line-clear input lockout, instant pointerdown pickup, full-dock nearest-piece hit-testing, forgiving 1.18-cell snap with hysteresis, coalesced high-rate drag tracking, pooled DOM & zero-allocation engine/Canvas 2D FX, paired with a **bilingual pure-theory Microeconomics quiz** strictly covering **Chapters 1–14** on Game Over.
 
 ---
 
-## Tính năng & Tối ưu hóa v5.0 / Features & Mobile Optimization
+## Tính năng & Tối ưu hóa v6.0 / Features & Whole-App Optimization
 
-- **Chuẩn thông số Block Blast gốc (Classic 8×8)**:
-  - **41 hình khối chuẩn** (bao gồm thanh 1–5 ô, vuông 2×2 & 3×3, góc L 3–5 ô, chữ T, S/Z và đường chéo 2–3 ô; không xoay khối).
-  - **Công thức tính điểm & Combo chuẩn**: `+1` điểm/ô đặt; ăn 1 hàng/cột = `10 × C`, ăn đồng thời `L ≥ 2` hàng/cột = `10 × L × (L − 1) × C`; giữ chuỗi Combo trong tối đa 2 nước không ăn liên tiếp (hiển thị qua 2 chấm đếm ngược trên huy hiệu `COMBO`) và reset ở nước thứ 3; thưởng **All-Clear +300**.
-  - **Chiếu sáng theo màu khối & chia khay thông minh**: Hàng/cột sắp ăn sáng lên đúng màu khối đang kéo; thuật toán giải MRV siêu nhẹ tìm bộ 3 mảnh có lời giải kèm ưu tiên mảnh phá thế khi bàn cờ > 52% mà không gây khựng GC trên điện thoại.
-- **Kéo thả 1:1 siêu mượt & Tối ưu chuyên biệt cho Điện thoại (Mobile / iPhone)**:
-  - **Không trễ, không giật khung hình**: Lướt nhấc khối 72ms mượt rồi bám 1:1 trực tiếp theo ngón tay (loại bỏ lực kéo lệch cạnh ô), khử toàn bộ forced reflow, diff-render bàn cờ, tối ưu Canvas 2D không cấp phát gradient mỗi frame và lưu tiến độ bất đồng bộ.
-  - **Công thái học cho ngón cái**: Tự nâng khoảng sáng cao hơn cho khối dài/cao (`touchLift` thích ứng), khóa `touch-action: none` chống cuộn trang/zoom nhầm, chặn menu nhấn giữ Safari, hỗ trợ rung phản hồi xúc giác (Android Haptics) và hiển thị trọn 1 màn hình chuẩn mọi iPhone (`env(safe-area-inset)`).
+- **Giao diện chuẩn Block Blast gốc (4-Zone Arcade Template)**:
+  - Thanh HUD tối giản với **Vương miện Kỷ lục (`👑 Best`)** góc trên trái và cụm điều khiển gọn gàng góc trên phải.
+  - **Điểm số Hero cỡ lớn** căn giữa ngay phía trên bàn cờ kèm dải Combo/Vi mô cố định chiều cao chống giật khung hình; gạch **3D vát cạnh 4 chiều** đổ khối sắc nét và đổi màu toàn bộ hàng/cột sắp ăn theo đúng màu mảnh đang kéo.
+  - **Khay 3 mảnh mở không viền đóng hộp** nhận chạm toàn dải khay, tự tìm mảnh gần nhất nếu lướt hụt nhẹ vào khe trống.
+- **Thao tác nhanh mượt tối đa (0ms Input Dead-Zone)**:
+  - **Không khóa màn hình khi ăn hàng**: Bỏ độ trễ khóa 310ms — hiệu ứng vỡ gạch & tia sáng chạy trên Canvas 2D `120fps` trong khi bạn nhấc ngay mảnh tiếp theo mà không bị hụt nhịp.
+  - **Nhấc khối tức thì ngay khi chạm (`pointerdown`)**: Theo dõi chuỗi sự kiện `getCoalescedEvents()`, bỏ nhảy từ tính lệch tay, mở rộng bán kính bắt ô mượt `1.18` ô có trễ giữ ô (`hysteresis`), bảo vệ trượt tay 55ms khi nhấc ngón cái và chống Safari kéo nhầm cuộn trang.
+  - **DOM Pooling & Zero-GC Engine**: Tái sử dụng sẵn node bóng kéo + khay khối (`0` cấp phát DOM trong lúc chơi), tính trước bảng trọng số và delta hàng/cột trong engine, dọn node Web Audio Safari ngay khi phát xong và dùng Canvas `O(1)` swap-and-pop.
+- **Chuẩn thông số Block Blast Classic (8×8)**:
+  - **41 hình khối chuẩn** (bao gồm chéo 2–3 ô, không xoay khối), công thức `10 × L × (L − 1) × C`, chuỗi Combo 2 lượt đệm và thưởng **All-Clear +300**.
 - **Trắc nghiệm Kinh tế vi mô khi Game Over → Hồi sinh (Revive Blast)**:
-  - Hết nước đi sẽ mở bài kiểm tra lý thuyết song ngữ (**Song ngữ / Tiếng Việt / English**).
-  - **Trả lời đúng**: Mở khóa **Revive Blast** — dọn sạch vùng 4×4 hoặc 2 hàng + 2 cột đặc nhất trên bàn cờ, giữ nguyên điểm số và tiếp tục ván chơi.
-  - **Trả lời sai**: Xem giải thích chi tiết song ngữ, lưu vào **Sổ tay ôn tập (Study Journal)** để xem lại lỗi sai và mức độ nắm vững từng chương.
+  - Hết nước đi sẽ mở bài kiểm tra lý thuyết song ngữ (**Song ngữ / Tiếng Việt / English**) — trả lời đúng để dọn vùng bảng dày nhất và chơi tiếp; trả lời sai lưu vào **Sổ tay ôn tập (Study Journal)**.
 
 ---
 
